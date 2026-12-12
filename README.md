@@ -2,11 +2,11 @@
 
 Temporary guest access, powered by [1Password](https://1password.com). Guests scan a QR code, ask in the chat, and receive an expiring share link. No app install and no 1Password account for the guest.
 
-Credentials live in a vault named **Holiday Guests** (override with `OP_VAULT_NAME`). A service account with only `read_items` and `share_items` on that vault reads and shares them. 1Password does not let a service account touch the built-in Personal, Private, or Employee vaults. The app also refuses those vaults if a title or type ever matches, and it never puts concealed fields into chat, model prompts, or logs.
+Credentials live in a vault named **Sharing Guests** (override with `OP_VAULT_NAME`). A service account with only `read_items` and `share_items` on that vault reads and shares them. 1Password does not let a service account touch the built-in Personal, Private, or Employee vaults. The app also refuses those vaults if a title or type ever matches, and it never puts concealed fields into chat, model prompts, or logs.
 
 ## Access tiers
 
-Item tags in the Holiday Guests vault decide the path:
+Item tags in the Sharing Guests vault decide the path:
 
 | Tag | Examples | What Can I does |
 | --- | --- | --- |
@@ -55,13 +55,13 @@ Open `http://localhost:3000`, `http://localhost:3000/qr`, and `http://localhost:
 
 ## 1Password setup
 
-1. Create a vault named `Holiday Guests`.
+1. Create a vault named `Sharing Guests`.
 2. Add the logins and the house manual. Tag shareable items `auto-share` or `host-approval`. Do not put bank, identity, or SSH items in this vault. Categories such as `BankAccount` and `SshKey` are refused even if they are tagged.
 3. Create a service account that can only read and share that vault. 1Password CLI prints the token once.
 
 ```bash
 op service-account create "Can I" \
-  --vault "Holiday Guests":read_items,share_items
+  --vault "Sharing Guests":read_items,share_items
 ```
 
 4. Put the token in `OP_SERVICE_ACCOUNT_TOKEN`. Set `HOST_PIN` to something other than the demo PIN.
@@ -101,7 +101,7 @@ See `.env.example`.
 | `PUBLIC_URL` | Origin encoded in the QR poster |
 | `HOST_PIN` | Unlocks the host console. Defaults to `1225` in demo mode only |
 | `OP_SERVICE_ACCOUNT_TOKEN` | Turns on the real SDK. Blank means demo mode |
-| `OP_VAULT_NAME` | Defaults to `Holiday Guests` |
+| `OP_VAULT_NAME` | Defaults to `Sharing Guests` |
 | `XAI_API_KEY` | Optional xAI key |
 | `XAI_MODEL` | Defaults to `grok-3-mini` |
 | `GROK_BOT_WEBHOOK_URL` | Optional approval webhook |
