@@ -9,6 +9,7 @@ export interface Config {
   webhookKey: string;
   webhookSecret: string;
   approvalSecret: string;
+  houseCode: string;
   publicUrl: string;
   vaultName: string;
   railwayDomain: string;
@@ -36,6 +37,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     webhookKey: trimmed(env, "GROK_BOT_WEBHOOK_KEY"),
     webhookSecret: trimmed(env, "GROK_BOT_WEBHOOK_SECRET") || trimmed(env, "GROK_BOT_WEBHOOK_KEY"),
     approvalSecret: trimmed(env, "GROK_BOT_APPROVAL_SECRET"),
+    houseCode: trimmed(env, "HOUSE_CODE") || "4821",
     publicUrl: trimmed(env, "PUBLIC_URL").replace(/\/$/, ""),
     vaultName: trimmed(env, "OP_VAULT_NAME") || "Holiday Guests",
     railwayDomain: trimmed(env, "RAILWAY_PUBLIC_DOMAIN"),

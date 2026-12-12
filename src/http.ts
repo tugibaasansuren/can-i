@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Config } from "./config.ts";
 
 export const HOST_COOKIE = "cani_host";
+export const GUEST_COOKIE = "cani_guest";
 
 const SECURITY_HEADERS: Record<string, string> = {
   "content-security-policy":
@@ -18,11 +19,18 @@ const SECURITY_HEADERS: Record<string, string> = {
 export class HttpError extends Error {
   readonly status: number;
   readonly headers: Record<string, string>;
+  readonly details: Record<string, unknown>;
 
-  constructor(status: number, message: string, headers: Record<string, string> = {}) {
+  constructor(
+    status: number,
+    message: string,
+    headers: Record<string, string> = {},
+    details: Record<string, unknown> = {},
+  ) {
     super(message);
     this.status = status;
     this.headers = headers;
+    this.details = details;
   }
 }
 
@@ -71,6 +79,18 @@ export function sendHtml(res: ServerResponse, status: number, html: string): voi
     "cache-control": "no-store",
   });
   res.end(payload);
+}
+
+export function sendRedirect(res: ServerResponse, location: string, setCookie?: string): void {
+  const headers: Record<string, string | number> = {
+    ...SECURITY_HEADERS,
+    location,
+    "cache-control": "no-store",
+    "content-length": 0,
+  };
+  if (setCookie) headers["set-cookie"] = setCookie;
+  res.writeHead(302, headers);
+  res.end();
 }
 
 export function sendText(
@@ -125,6 +145,42 @@ export function cookieSecure(req: IncomingMessage, config: Config): boolean {
 export function hostSessionCookie(token: string, secure: boolean): string {
   return [
     `${HOST_COOKIE}=${encodeURIComponent(token)}`,
+    "HttpOnly",
+    "SameSite=Strict",
+    "Path=/",
+    "Max-Age=43200",
+    secure ? "Secure" : "",
+  ].filter(Boolean).join("; ");
+}
+
+function guestMacKey(houseCode: string): Buffer {
+  return createHmac("sha256", cookieSecret).update(`cani-guest\0${houseCode}`).digest();
+}
+
+export function mintGuestCookie(houseCode: string): string {
+  const exp = Date.now() + 12 * 60 * 60 * 1000;
+  const nonce = randomBytes(16).toString("base64url");
+  const body = `${exp}.${nonce}`;
+  const mac = createHmac("sha256", guestMacKey(houseCode)).update(body).digest("base64url");
+  return `${body}.${mac}`;
+}
+
+export function guestCookieValid(value: string | undefined, houseCode: string): boolean {
+  if (!value || !houseCode) return false;
+  const parts = value.split(".");
+  if (parts.length !== 3) return false;
+  const expRaw = parts[0] ?? "";
+  const nonce = parts[1] ?? "";
+  const mac = parts[2] ?? "";
+  const exp = Number(expRaw);
+  if (!expRaw || !nonce || !mac || !Number.isFinite(exp) || exp < Date.now()) return false;
+  const expected = createHmac("sha256", guestMacKey(houseCode)).update(`${expRaw}.${nonce}`).digest("base64url");
+  return safeEqual(mac, expected);
+}
+
+export function guestSessionCookie(token: string, secure: boolean): string {
+  return [
+    `${GUEST_COOKIE}=${encodeURIComponent(token)}`,
     "HttpOnly",
     "SameSite=Strict",
     "Path=/",

@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createRequire } from "node:module";
@@ -11,11 +12,15 @@ import {
   clearHostCookie,
   clientIp,
   cookieSecure,
+  guestCookieValid,
+  guestSessionCookie,
+  GUEST_COOKIE,
   headerValue,
   hostCookieValid,
   hostSessionCookie,
   HttpError,
   isRecord,
+  mintGuestCookie,
   mintHostCookie,
   pinMatches,
   publicBase,
@@ -23,6 +28,7 @@ import {
   readJson,
   sendHtml,
   sendJson,
+  sendRedirect,
   sendText,
   startSse,
   tooMany,
@@ -61,6 +67,7 @@ const assets: Record<string, { body: string; type: string }> = {
   "/assets/guest.js": { body: readFileSync(join(publicDir, "guest.js"), "utf8"), type: "text/javascript; charset=utf-8" },
   "/assets/host.js": { body: readFileSync(join(publicDir, "host.js"), "utf8"), type: "text/javascript; charset=utf-8" },
   "/assets/qr.js": { body: readFileSync(join(publicDir, "qr.js"), "utf8"), type: "text/javascript; charset=utf-8" },
+  "/assets/gate.js": { body: readFileSync(join(publicDir, "gate.js"), "utf8"), type: "text/javascript; charset=utf-8" },
 };
 
 export interface AppLimits {
@@ -100,7 +107,9 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
   const mintLimiter = new SlidingWindow(limits.mint);
   const hostLimiter = new SlidingWindow(limits.host);
   const loginFailures = new SlidingWindow(limits.login);
+  const guestCodeFailures = new SlidingWindow(limits.login);
   const revokedSessions = new Set<string>();
+  let houseCode = config.houseCode;
   const demoVault = vault instanceof DemoVault ? vault : null;
   let webhookState: "idle" | "ok" | "error" = "idle";
 
@@ -197,7 +206,7 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
     void route(req, res).catch((error: unknown) => {
       if (res.headersSent) return;
       if (error instanceof HttpError) {
-        sendJson(res, error.status, { error: error.message }, error.headers);
+        sendJson(res, error.status, { error: error.message, ...error.details }, error.headers);
         return;
       }
       logEvent("request_error", { errorName: error instanceof Error ? error.name : "Error" });
@@ -229,14 +238,38 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
     }
 
     if (method === "GET" && path === "/") {
-      sendHtml(res, 200, guestPage({ demo: vault.mode === "demo", vault: vault.vaultName }));
+      const presented = url.searchParams.get("code");
+      if (presented !== null) {
+        try {
+          acceptHouseCode(clientIp(req), presented);
+        } catch (error) {
+          if (error instanceof HttpError && error.status === 401) {
+            sendRedirect(res, "/?invalid_code=1");
+            return;
+          }
+          throw error;
+        }
+        sendRedirect(
+          res,
+          "/",
+          guestSessionCookie(mintGuestCookie(houseCode), cookieSecure(req, config)),
+        );
+        return;
+      }
+      sendHtml(res, 200, guestPage({
+        demo: vault.mode === "demo",
+        vault: vault.vaultName,
+        unlocked: guestAuthorized(req),
+        invalidCode: url.searchParams.get("invalid_code") === "1",
+        locked: url.searchParams.get("locked") === "1",
+      }));
       return;
     }
 
     if (method === "GET" && path === "/qr") {
-      const guestUrl = `${publicBase(req, config)}/`;
+      const guestUrl = houseEntryUrl(req);
       const svg = await qrSvg(guestUrl);
-      sendHtml(res, 200, qrPage(guestUrl, svg));
+      sendHtml(res, 200, qrPage(guestUrl, svg, houseCode));
       return;
     }
 
@@ -260,6 +293,7 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
     }
 
     if (method === "GET" && path === "/api/catalog") {
+      assertGuest(req);
       let listed;
       try {
         listed = await vault.listItems();
@@ -271,6 +305,7 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
     }
 
     if (method === "POST" && path === "/api/chat") {
+      assertGuest(req);
       const ip = clientIp(req);
       const body = await readJson(req);
       const pace = chatLimiter.attempt(ip);
@@ -331,6 +366,11 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
       return;
     }
 
+    if (method === "POST" && path === "/api/guest/auth") {
+      await loginGuest(req, res);
+      return;
+    }
+
     if (method === "POST" && (path === "/api/host/login" || path === "/api/host/unlock")) {
       await loginHost(req, res);
       return;
@@ -357,6 +397,19 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
       return;
     }
 
+    if (path === "/api/host/house-code" && method === "GET") {
+      assertHost(req);
+      sendJson(res, 200, houseCodePayload(req));
+      return;
+    }
+
+    if (path === "/api/host/house-code/rotate" && method === "POST") {
+      assertHost(req);
+      rotateHouseCode();
+      sendJson(res, 200, houseCodePayload(req));
+      return;
+    }
+
     if (path === "/api/host/events" && method === "GET") {
       assertHost(req);
       startSse(req, res, (write) => {
@@ -377,19 +430,15 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
 
     const requestStatus = path.match(/^\/api\/requests\/([^/]+)\/status$/);
     if (requestStatus && method === "GET") {
-      const requestId = decodeURIComponent(requestStatus[1] ?? "");
-      if (!requestId || requestId.length > 80) throw new HttpError(400, "That request is not valid.");
-      const request = store.getRequest(requestId);
-      if (!request) throw new HttpError(404, "That request is no longer in the queue.");
-      sendJson(res, 200, {
-        ok: true,
-        id: request.id,
-        status: request.status,
-        guestName: request.guestName || "Guest",
-        itemTitle: request.itemTitle,
-        matchCode: request.matchCode,
-        createdAt: request.createdAt,
-      });
+      assertGuest(req);
+      sendJson(res, 200, requestStatusPayload(decodeURIComponent(requestStatus[1] ?? "")));
+      return;
+    }
+
+    const requestItem = path.match(/^\/api\/requests\/([^/]+)$/);
+    if (requestItem && method === "GET") {
+      assertGuest(req);
+      sendJson(res, 200, requestStatusPayload(decodeURIComponent(requestItem[1] ?? "")));
       return;
     }
 
@@ -452,6 +501,85 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
     }
 
     sendHtml(res, 404, notFoundPage());
+  }
+
+  function guestAuthorized(req: IncomingMessage): boolean {
+    const host = readCookie(req, HOST_COOKIE);
+    if (host && !revokedSessions.has(host) && hostCookieValid(host)) return true;
+    return guestCookieValid(readCookie(req, GUEST_COOKIE), houseCode);
+  }
+
+  function assertGuest(req: IncomingMessage): void {
+    if (guestAuthorized(req)) return;
+    throw new HttpError(401, "House code required", {}, { codeRequired: true });
+  }
+
+  function acceptHouseCode(ip: string, presented: string): void {
+    const locked = guestCodeFailures.status(ip);
+    if (!locked.ok) {
+      throw new HttpError(429, "Too many attempts. Try again later.", {
+        "retry-after": String(locked.retryAfter),
+      });
+    }
+    const code = presented.trim();
+    if (code.length > 128 || !pinMatches(code, houseCode)) {
+      const fail = guestCodeFailures.attempt(ip);
+      if (!fail.ok) {
+        throw new HttpError(429, "Too many attempts. Try again later.", {
+          "retry-after": String(fail.retryAfter),
+        });
+      }
+      throw new HttpError(401, "That house code doesn't match.");
+    }
+    guestCodeFailures.reset(ip);
+  }
+
+  function houseEntryUrl(req: IncomingMessage): string {
+    return `${publicBase(req, config)}/?code=${encodeURIComponent(houseCode)}`;
+  }
+
+  function houseCodePayload(req: IncomingMessage): { ok: true; houseCode: string; qrUrl: string } {
+    return { ok: true, houseCode, qrUrl: houseEntryUrl(req) };
+  }
+
+  function rotateHouseCode(): void {
+    let next = houseCode;
+    do {
+      next = String(randomInt(1000, 10_000));
+    } while (next === houseCode);
+    houseCode = next;
+    logEvent("house_code_rotated");
+  }
+
+  function requestStatusPayload(requestId: string): {
+    ok: true;
+    id: string;
+    status: string;
+    guestName: string;
+    itemTitle: string;
+    matchCode: string;
+    createdAt: string;
+  } {
+    if (!requestId || requestId.length > 80) throw new HttpError(400, "That request is not valid.");
+    const request = store.getRequest(requestId);
+    if (!request) throw new HttpError(404, "That request is no longer in the queue.");
+    return {
+      ok: true,
+      id: request.id,
+      status: request.status,
+      guestName: request.guestName || "Guest",
+      itemTitle: request.itemTitle,
+      matchCode: request.matchCode,
+      createdAt: request.createdAt,
+    };
+  }
+
+  async function loginGuest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readJson(req);
+    const code = isRecord(body) && typeof body.code === "string" ? body.code : "";
+    acceptHouseCode(clientIp(req), code);
+    res.setHeader("set-cookie", guestSessionCookie(mintGuestCookie(houseCode), cookieSecure(req, config)));
+    sendJson(res, 200, { ok: true });
   }
 
   async function loginHost(req: IncomingMessage, res: ServerResponse): Promise<void> {

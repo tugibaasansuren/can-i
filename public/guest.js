@@ -279,6 +279,10 @@ function startPoll() {
 async function refresh() {
   if (!sessionId) return;
   const response = await fetch(`/api/session/${encodeURIComponent(sessionId)}`);
+  if (response.status === 401) {
+    location.replace("/");
+    return;
+  }
   if (response.status === 404) {
     sessionId = "";
     sessionStorage.removeItem("cani-session");
@@ -330,6 +334,10 @@ async function send(message, itemId) {
         itemId: itemId || undefined,
       }),
     });
+    if (response.status === 401) {
+      location.replace("/");
+      return;
+    }
     const data = await response.json();
     if (!response.ok) {
       render([{ role: "elf", kind: "error", text: data.error || "Something went wrong. Try again.", id: "err" }]);
@@ -373,6 +381,10 @@ thread.addEventListener("click", askFromChip);
 
 async function loadCatalog() {
   const response = await fetch("/api/catalog");
+  if (response.status === 401) {
+    location.replace("/");
+    return;
+  }
   if (!response.ok) return;
   const data = await response.json();
   const items = Array.isArray(data.items) ? data.items : [];

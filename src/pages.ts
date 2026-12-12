@@ -21,7 +21,7 @@ function head(title: string): string {
 <meta name="theme-color" content="#09090b">
 <title>${escapeHtml(title)}</title>
 <link rel="icon" href="${icon}">
-<link rel="stylesheet" href="/assets/app.css?v=9">
+<link rel="stylesheet" href="/assets/app.css?v=10">
 </head>`;
 }
 
@@ -29,9 +29,33 @@ function mark(): string {
   return `<span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" width="22" height="22"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" d="M11.2 14.2V11.4a4.8 4.8 0 0 1 9.6 0v2.8"/><rect x="8.4" y="14" width="15.2" height="11.2" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="16" cy="19.4" r="1.15" fill="currentColor"/><path fill="currentColor" d="M25.2 5.4l.55 1.45 1.45.55-1.45.55-.55 1.45-.55-1.45-1.45-.55 1.45-.55z"/></svg></span>`;
 }
 
-export function guestPage(boot: { demo: boolean; vault: string }): string {
+function phoneMast(demo: boolean): string {
+  const flag = demo ? `<span class="mode-pill demo-flag">Demo</span>` : "";
+  return `<header class="mast">
+      ${mark()}
+      <div class="mast-copy">
+        <h2>Can I</h2>
+        <p class="tagline">Temporary guest access, powered by 1Password</p>
+      </div>
+      <div class="pill-row">
+        <span class="mode-pill ${demo ? "demo" : "live"}">1Password Isolated</span>
+        ${flag}
+      </div>
+    </header>`;
+}
+
+export function guestPage(boot: {
+  demo: boolean;
+  vault: string;
+  unlocked: boolean;
+  invalidCode: boolean;
+  locked: boolean;
+}): string {
   const bootJson = JSON.stringify({ demo: boot.demo }).replace(/</g, "\\u003c");
-  const flag = boot.demo ? `<span class="mode-pill demo-flag">Demo</span>` : "";
+  const surface = boot.unlocked ? guestChat() : houseGate(boot.invalidCode, boot.locked);
+  const script = boot.unlocked
+    ? `<script type="application/json" id="boot">${bootJson}</script>\n<script src="/assets/guest.js?v=10"></script>`
+    : `<script src="/assets/gate.js?v=10"></script>`;
   return `${head("Can I")}
 <body class="app">
 <main class="layout">
@@ -46,19 +70,35 @@ export function guestPage(boot: { demo: boolean; vault: string }): string {
     </ul>
     <p class="story-links"><a href="/qr">QR poster</a><a href="/host">Host console</a></p>
   </section>
-  <section class="phone" aria-label="Guest chat">
-    <header class="mast">
-      ${mark()}
-      <div class="mast-copy">
-        <h2>Can I</h2>
-        <p class="tagline">Temporary guest access, powered by 1Password</p>
-      </div>
-      <div class="pill-row">
-        <span class="mode-pill ${boot.demo ? "demo" : "live"}">1Password Isolated</span>
-        ${flag}
-      </div>
-    </header>
-    <form class="name-row" id="name-form" autocomplete="off">
+  <section class="phone" aria-label="${boot.unlocked ? "Guest chat" : "House code"}">
+    ${phoneMast(boot.demo)}
+    ${surface}
+  </section>
+</main>
+${script}
+</body>
+</html>`;
+}
+
+function houseGate(invalidCode: boolean, locked: boolean): string {
+  const message = locked
+    ? "Too many attempts. Try again later."
+    : invalidCode
+      ? "That house code doesn't match."
+      : "";
+  const hidden = message ? "" : " hidden";
+  return `<form class="house-form" id="house-form" autocomplete="off">
+      <h2>Enter House Code</h2>
+      <p>Scan the QR poster in the home or enter the 4-digit House Code to continue.</p>
+      <label class="sr" for="house-code">House Code</label>
+      <input id="house-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="16" placeholder="••••" required autofocus>
+      <button type="submit">Continue</button>
+      <p class="gate-error" id="house-error"${hidden}>${escapeHtml(message)}</p>
+    </form>`;
+}
+
+function guestChat(): string {
+  return `<form class="name-row" id="name-form" autocomplete="off">
       <label for="guest-name">Your name <span class="req" aria-hidden="true">*</span></label>
       <input id="guest-name" name="guestName" maxlength="40" required placeholder="Your name (required)" autocomplete="name" enterkeyhint="next" aria-describedby="name-hint">
       <p class="name-hint" id="name-hint" hidden>Please enter your name first so the host knows who's asking.</p>
@@ -73,17 +113,12 @@ export function guestPage(boot: { demo: boolean; vault: string }): string {
       <label class="sr" for="message">Message</label>
       <input id="message" name="message" maxlength="400" placeholder="Can I get the Wi-Fi?" autocomplete="off" enterkeyhint="send">
       <button type="submit">Ask</button>
-    </form>
-  </section>
-</main>
-<script type="application/json" id="boot">${bootJson}</script>
-<script src="/assets/guest.js?v=9"></script>
-</body>
-</html>`;
+    </form>`;
 }
 
-export function qrPage(guestUrl: string, svg: string): string {
+export function qrPage(guestUrl: string, svg: string, houseCode: string): string {
   const safeUrl = escapeHtml(guestUrl);
+  const safeCode = escapeHtml(houseCode);
   return `${head("Can I…?")}
 <body class="poster-body">
 <main class="poster-wrap">
@@ -97,6 +132,7 @@ export function qrPage(guestUrl: string, svg: string): string {
       <li><span>3</span>Open your one-time 1Password link</li>
     </ol>
     <div class="qr-well"><div class="qr" role="img" aria-label="QR code for Can I">${svg}</div></div>
+    <p class="house-code-badge">House Code: <strong>${safeCode}</strong></p>
     <p class="guest-url" id="guest-url">${safeUrl}</p>
     <p class="poster-foot">One-time links from the guest vault. Private vaults are not connected.</p>
   </article>
@@ -107,7 +143,7 @@ export function qrPage(guestUrl: string, svg: string): string {
     <a class="text-link" href="/">Open the chat</a>
   </div>
 </main>
-<script src="/assets/qr.js?v=6"></script>
+<script src="/assets/qr.js?v=7"></script>
 </body>
 </html>`;
 }
@@ -152,6 +188,15 @@ export function hostPage(boot: { demo: boolean; pinConfigured: boolean; defaultP
       </div>
     </header>
     ${warning}
+    <section class="house-panel" id="house-panel">
+      <h2>House Code</h2>
+      <p class="house-code-live"><span>Active code</span> <strong id="house-code-value">————</strong></p>
+      <div class="request-actions">
+        <button type="button" id="copy-qr">Copy QR Link</button>
+        <button type="button" id="rotate-code" class="ghost">Rotate Code</button>
+      </div>
+      <p class="hint" id="house-code-note" hidden></p>
+    </section>
     <div class="kpis" id="kpis">
       <article><span>Pending</span><strong id="kpi-pending">0</strong></article>
       <article><span>Links Minted</span><strong id="kpi-minted">0</strong></article>
@@ -178,7 +223,7 @@ export function hostPage(boot: { demo: boolean; pinConfigured: boolean; defaultP
   </section>
 </main>
 <script type="application/json" id="boot">${bootJson}</script>
-<script src="/assets/host.js?v=8"></script>
+<script src="/assets/host.js?v=10"></script>
 </body>
 </html>`;
 }

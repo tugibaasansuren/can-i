@@ -137,6 +137,23 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .name-row label { color: var(--muted); font-size: 0.78rem; }
 .name-row .req { color: var(--amber); }
 .name-hint { margin: 0; color: #fecdd3; font-size: 0.78rem; line-height: 1.4; }
+.house-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: auto 16px 24px;
+  padding-top: 18px;
+}
+.house-form h2 { margin: 0; font-size: 1.45rem; letter-spacing: -0.03em; }
+.house-form p { margin: 0; color: var(--muted); line-height: 1.45; }
+.house-form input {
+  margin-top: 6px;
+  text-align: center;
+  font-size: 1.45rem;
+  letter-spacing: 0.28em;
+  font-variant-numeric: tabular-nums;
+}
+.house-form button { margin-top: 4px; }
 #guest-name.missing {
   border-color: rgba(251, 113, 133, 0.85);
   box-shadow: 0 0 0 3px rgba(251, 113, 133, 0.16);
@@ -243,7 +260,7 @@ input:focus { outline: 2px solid rgba(47, 129, 255, 0.7); outline-offset: 1px; }
 .badge.demo { background: rgba(47, 129, 255, 0.18); color: #bfdbfe; }
 .expiry, .when { margin: 6px 0 0; color: var(--faint); font-size: 0.75rem; }
 .share-actions { margin-top: 12px; position: relative; z-index: 1; }
-.share-card a, .actions button, .composer button, .gate button, .approve, #print, #copy, #theme {
+.share-card a, .actions button, .composer button, .gate button, .house-form button, .approve, #print, #copy, #copy-qr, #theme {
   display: inline-flex;
   justify-content: center;
   align-items: center;
@@ -255,7 +272,7 @@ input:focus { outline: 2px solid rgba(47, 129, 255, 0.7); outline-offset: 1px; }
   padding: 10px 14px;
   font-weight: 600;
 }
-.share-card a:hover, .composer button:hover, .gate button:hover, .approve:hover { background: var(--blue-deep); color: white; }
+.share-card a:hover, .composer button:hover, .gate button:hover, .house-form button:hover, .approve:hover, #copy-qr:hover { background: var(--blue-deep); color: white; }
 .copy-link, .ghost, .filters button {
   background: transparent;
   color: var(--text);
@@ -433,6 +450,30 @@ input:focus { outline: 2px solid rgba(47, 129, 255, 0.7); outline-offset: 1px; }
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.28);
 }
 .qr svg { width: min(280px, 68vw); height: auto; display: block; background: white; }
+.house-code-badge {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  gap: 8px;
+  margin: 16px auto 0;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fafafa;
+  font-size: 0.95rem;
+  letter-spacing: 0.04em;
+}
+.house-code-badge strong {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.22em;
+  font-size: 1.15rem;
+}
+.poster-body.theme-light .house-code-badge {
+  border-color: #d4d4d8;
+  background: #f4f4f5;
+  color: #18181b;
+}
 .guest-url {
   margin: 14px 0 0;
   font-size: 0.82rem;
@@ -486,6 +527,29 @@ input:focus { outline: 2px solid rgba(47, 129, 255, 0.7); outline-offset: 1px; }
   font-size: 0.75rem;
 }
 .gate button { margin-top: 6px; }
+.house-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.house-panel h2 { margin: 0; }
+.house-code-live {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0;
+}
+.house-code-live span { color: var(--muted); font-size: 0.85rem; }
+.house-code-live strong {
+  font-size: 1.7rem;
+  letter-spacing: 0.2em;
+  font-variant-numeric: tabular-nums;
+}
 .console-head, .request-actions, .console-tools { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 .console-head { justify-content: space-between; }
 .console-grid { display: grid; gap: 22px; margin-top: 18px; }
@@ -652,5 +716,10 @@ input:focus { outline: 2px solid rgba(47, 129, 255, 0.7); outline-offset: 1px; }
     border: 0;
   }
   .poster .kicker, .poster-lead, .poster-foot, .guest-url, .steps { color: #18181b !important; }
+  .house-code-badge, .house-code-badge strong {
+    color: #18181b !important;
+    border-color: #18181b !important;
+    background: white !important;
+  }
   .qr svg { width: 320px; }
 }

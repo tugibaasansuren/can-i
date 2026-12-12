@@ -186,6 +186,25 @@ function showConsole() {
   gate.hidden = true;
   consoleEl.hidden = false;
   listen();
+  void loadHouseCode();
+}
+
+async function loadHouseCode() {
+  const response = await fetch("/api/host/house-code");
+  if (response.status === 401 || response.status === 503) {
+    showGate();
+    return;
+  }
+  if (!response.ok) return;
+  const data = await response.json();
+  paintHouseCode(data);
+}
+
+function paintHouseCode(data) {
+  const value = document.querySelector("#house-code-value");
+  const copy = document.querySelector("#copy-qr");
+  if (value) value.textContent = data.houseCode || "";
+  if (copy) copy.dataset.url = data.qrUrl || "";
 }
 
 async function decide(requestId, action, actions) {
@@ -238,6 +257,53 @@ async function unlock(pin) {
   pinInput.value = "";
   const opened = await refresh();
   if (opened) showConsole();
+}
+
+const copyQr = document.querySelector("#copy-qr");
+const rotateCode = document.querySelector("#rotate-code");
+const houseNote = document.querySelector("#house-code-note");
+
+copyQr.addEventListener("click", async () => {
+  const url = copyQr.dataset.url || "";
+  const restore = () => {
+    window.setTimeout(() => {
+      copyQr.textContent = "Copy QR Link";
+    }, 1600);
+  };
+  try {
+    await navigator.clipboard.writeText(url);
+    copyQr.textContent = "Copied";
+  } catch {
+    copyQr.textContent = "Copy failed";
+  }
+  restore();
+});
+
+rotateCode.addEventListener("click", () => {
+  void rotateHouseCode();
+});
+
+async function rotateHouseCode() {
+  rotateCode.disabled = true;
+  houseNote.hidden = true;
+  try {
+    const response = await fetch("/api/host/house-code/rotate", { method: "POST" });
+    if (response.status === 401) {
+      showGate();
+      return;
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      houseNote.hidden = false;
+      houseNote.textContent = data.error || "Could not rotate the house code.";
+      return;
+    }
+    paintHouseCode(data);
+    houseNote.hidden = false;
+    houseNote.textContent = "Guests need this code. Older guest sessions are signed out.";
+  } finally {
+    rotateCode.disabled = false;
+  }
 }
 
 logout.addEventListener("click", () => {

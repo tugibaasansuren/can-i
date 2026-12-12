@@ -10,6 +10,10 @@ const BLOCKED_KEYS = new Set([
   "share",
   "cookie",
   "hostpin",
+  "housecode",
+  "house_code",
+  "guestcookie",
+  "cani_guest",
 ]);
 
 export function logEvent(

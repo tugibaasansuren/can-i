@@ -14,6 +14,7 @@ interface Started {
   base: string;
   app: ElfApp;
   calls: WebhookCall[];
+  guest: string;
   close: () => Promise<void>;
 }
 
@@ -24,6 +25,8 @@ interface WebhookCall {
   contentType: string;
   body: Record<string, unknown>;
 }
+
+const guestCookies = new Map<string, string>();
 
 async function start(limits?: Partial<AppLimits>, env: Record<string, string> = {}): Promise<Started> {
   const calls: WebhookCall[] = [];
@@ -50,10 +53,13 @@ async function start(limits?: Partial<AppLimits>, env: Record<string, string> = 
     app.server.listen(0, "127.0.0.1", () => resolve());
   });
   const address = app.server.address() as AddressInfo;
+  const base = `http://127.0.0.1:${address.port}`;
+  const guest = await unlockGuest(base, config.houseCode);
   return {
-    base: `http://127.0.0.1:${address.port}`,
+    base,
     app,
     calls,
+    guest,
     close: () =>
       new Promise((resolve, reject) => {
         app.server.close((error) => (error ? reject(error) : resolve()));
@@ -62,11 +68,29 @@ async function start(limits?: Partial<AppLimits>, env: Record<string, string> = 
 }
 
 async function postJson(url: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> {
+  const extra = { ...headers };
+  if (!Object.prototype.hasOwnProperty.call(headers, "cookie") && url.includes("/api/chat")) {
+    const guest = guestCookies.get(new URL(url).origin);
+    if (guest) extra.cookie = guest;
+  }
   return fetch(url, {
     method: "POST",
-    headers: { "content-type": "application/json", ...headers },
+    headers: { "content-type": "application/json", ...extra },
     body: JSON.stringify(body),
   });
+}
+
+async function unlockGuest(base: string, code = "4821"): Promise<string> {
+  const response = await postJson(`${base}/api/guest/auth`, { code });
+  assert.equal(response.status, 200);
+  const cookie = response.headers.getSetCookie().find((entry) => entry.startsWith("cani_guest="));
+  assert.ok(cookie);
+  assert.match(cookie, /HttpOnly/);
+  assert.match(cookie, /SameSite=Strict/);
+  assert.doesNotMatch(cookie, new RegExp(code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  const pair = cookie.split(";")[0] ?? "";
+  guestCookies.set(new URL(base).origin, pair);
+  return pair;
 }
 
 function assertSecurityHeaders(response: Response): void {
@@ -212,16 +236,27 @@ test("guest tiers, host decisions, and pages", async (t) => {
     assert.match(homeHtml, /1Password Isolated/);
     assert.match(homeHtml, /Temporary guest access, powered by 1Password/);
     assert.match(homeHtml, />Demo</);
-    assert.match(homeHtml, /Can I get the Wi-Fi\?/);
+    assert.match(homeHtml, /Enter House Code/);
+    assert.match(homeHtml, /Scan the QR poster in the home or enter the 4-digit House Code to continue\./);
+    assert.match(homeHtml, /inputmode="numeric"/);
+    assert.match(homeHtml, />Continue</);
+    assert.doesNotMatch(homeHtml, /id="chips"/);
+    assert.doesNotMatch(homeHtml, /code=4821/);
     assertSecurityHeaders(home);
     assert.match(homeHtml, /Ask for Wi-Fi/);
-    assert.match(homeHtml, /id="chips"/);
-    assert.match(homeHtml, /Your name/);
-    assert.match(homeHtml, /required/);
-    assert.match(homeHtml, /Your name \(required\)/);
-    assert.match(homeHtml, /Please enter your name first so the host knows who's asking\./);
     assert.doesNotMatch(homeHtml, /data-prompt=/);
     assert.doesNotMatch(homeHtml, /North Pole|House Elf|Grinch|Send Coal/);
+
+    const opened = await fetch(`${ctx.base}/`, { headers: { cookie: ctx.guest } });
+    const openedHtml = await opened.text();
+    assert.equal(opened.status, 200);
+    assert.match(openedHtml, /Can I get the Wi-Fi\?/);
+    assert.match(openedHtml, /id="chips"/);
+    assert.match(openedHtml, /Your name/);
+    assert.match(openedHtml, /required/);
+    assert.match(openedHtml, /Your name \(required\)/);
+    assert.match(openedHtml, /Please enter your name first so the host knows who's asking\./);
+    assert.doesNotMatch(openedHtml, /Enter House Code/);
 
     const qr = await fetch(`${ctx.base}/qr`);
     const qrHtml = await qr.text();
@@ -232,6 +267,8 @@ test("guest tiers, host decisions, and pages", async (t) => {
     assert.match(qrHtml, /Ask for access/);
     assert.match(qrHtml, /Open your one-time 1Password link/);
     assert.match(qrHtml, /Print-Light/);
+    assert.match(qrHtml, /House Code: <strong>4821<\/strong>/);
+    assert.match(qrHtml, /\/\?code=4821/);
     assert.doesNotMatch(qrHtml, /House Elf|North Pole/);
     assert.match(qrHtml, new RegExp(ctx.base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 
@@ -247,6 +284,9 @@ test("guest tiers, host decisions, and pages", async (t) => {
     assert.match(hostHtml, /Links Minted/);
     assert.match(hostHtml, /Vault Status/);
     assert.match(hostHtml, /type="password"/);
+    assert.match(hostHtml, /Copy QR Link/);
+    assert.match(hostHtml, /Rotate Code/);
+    assert.doesNotMatch(hostHtml, /House Code: <strong>4821/);
   });
 
   await t.test("auto-share mints a view-once day link and notifies the webhook", async () => {
@@ -473,7 +513,7 @@ test("guest tiers, host decisions, and pages", async (t) => {
   });
 
   await t.test("client scripts do not use innerHTML or localStorage", async () => {
-    for (const asset of ["guest.js", "host.js", "qr.js"]) {
+    for (const asset of ["guest.js", "host.js", "qr.js", "gate.js"]) {
       const response = await fetch(`${ctx.base}/assets/${asset}`);
       const source = await response.text();
       assert.doesNotMatch(source, /innerHTML/);
@@ -494,6 +534,8 @@ test("logs drop share urls and tokens", () => {
       url: "https://share.1password.com/secret-link",
       token: "ops_secret_token",
       item: "Guest Wi-Fi",
+      houseCode: "4821",
+      cookie: "cani_guest=signed",
     });
   } finally {
     console.log = original;
@@ -502,6 +544,8 @@ test("logs drop share urls and tokens", () => {
   assert.match(text, /Guest Wi-Fi/);
   assert.doesNotMatch(text, /share\.1password/);
   assert.doesNotMatch(text, /ops_secret_token/);
+  assert.doesNotMatch(text, /4821/);
+  assert.doesNotMatch(text, /cani_guest/);
 });
 
 test("host login locks out after five failures", async () => {
@@ -565,6 +609,7 @@ test("untagged vault items wait for host approval", async () => {
   });
   const address = app.server.address() as AddressInfo;
   try {
+    await unlockGuest(`http://127.0.0.1:${address.port}`);
     const response = await postJson(`http://127.0.0.1:${address.port}/api/chat`, {
       guestName: "Rae",
       message: "spare key",
@@ -642,7 +687,9 @@ test("grok bot webhook secret and decision api", async () => {
     assert.equal(listedRequest?.matchCode, matchCode);
     assert.doesNotMatch(JSON.stringify(listBody), /demo-share|https?:\/\//);
 
-    const status = await fetch(`${ctx.base}/api/requests/${requestId}/status`);
+    const status = await fetch(`${ctx.base}/api/requests/${requestId}/status`, {
+      headers: { cookie: ctx.guest },
+    });
     assert.equal(status.status, 200);
     const statusBody = await status.json() as { ok: boolean; id: string; status: string; matchCode: string };
     assert.equal(statusBody.ok, true);
@@ -983,7 +1030,8 @@ test("live catalog matching and blocked requests", async () => {
   const address = app.server.address() as AddressInfo;
   const base = `http://127.0.0.1:${address.port}`;
   try {
-    const catalog = await fetch(`${base}/api/catalog`);
+    const guest = await unlockGuest(base);
+    const catalog = await fetch(`${base}/api/catalog`, { headers: { cookie: guest } });
     assert.equal(catalog.status, 200);
     const catalogBody = await catalog.json() as {
       ok: boolean;
@@ -1105,6 +1153,136 @@ test("chat and mint rate limits return 429", async () => {
     const third = await postJson(`${ctx.base}/api/chat`, { guestName: "Alex", message: "hello" });
     assert.equal(third.status, 429);
     assert.ok(Number(third.headers.get("retry-after")) >= 1);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test("house code gates catalog, chat, and request reads", async () => {
+  const lines: string[] = [];
+  const original = console.log;
+  console.log = (line?: unknown) => {
+    lines.push(String(line));
+  };
+  const ctx = await start(undefined, { PUBLIC_URL: "https://cani.example" });
+  try {
+    const catalog = await fetch(`${ctx.base}/api/catalog`);
+    assert.equal(catalog.status, 401);
+    assert.deepEqual(await catalog.json(), { error: "House code required", codeRequired: true });
+
+    const chat = await fetch(`${ctx.base}/api/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ guestName: "Maya", message: "Wi-Fi password" }),
+    });
+    assert.equal(chat.status, 401);
+    assert.deepEqual(await chat.json(), { error: "House code required", codeRequired: true });
+
+    const missingRequest = await fetch(`${ctx.base}/api/requests/not-a-request`);
+    assert.equal(missingRequest.status, 401);
+    assert.deepEqual(await missingRequest.json(), { error: "House code required", codeRequired: true });
+
+    const wrong = await postJson(`${ctx.base}/api/guest/auth`, { code: "0000" });
+    assert.equal(wrong.status, 401);
+    assert.equal((await wrong.json() as { error: string }).error, "That house code doesn't match.");
+
+    const spaced = await postJson(`${ctx.base}/api/guest/auth`, { code: " 4821 " });
+    assert.equal(spaced.status, 200);
+    assert.match(spaced.headers.getSetCookie().join(";"), /Secure/);
+
+    const invalid = await fetch(`${ctx.base}/?code=0000`, { redirect: "manual" });
+    assert.equal(invalid.status, 302);
+    assert.equal(invalid.headers.get("location"), "/?invalid_code=1");
+    assert.equal(invalid.headers.getSetCookie().some((entry) => entry.startsWith("cani_guest=")), false);
+    const banner = await fetch(`${ctx.base}/?invalid_code=1`);
+    assert.match(await banner.text(), /That house code doesn't match\./);
+
+    const scanned = await fetch(`${ctx.base}/?code=4821`, { redirect: "manual" });
+    assert.equal(scanned.status, 302);
+    assert.equal(scanned.headers.get("location"), "/");
+    const scannedCookie = scanned.headers.getSetCookie().find((entry) => entry.startsWith("cani_guest="));
+    assert.ok(scannedCookie);
+    assert.match(scannedCookie, /HttpOnly/);
+    assert.match(scannedCookie, /SameSite=Strict/);
+    assert.match(scannedCookie, /Secure/);
+    assert.doesNotMatch(scannedCookie, /4821/);
+    const pair = scannedCookie.split(";")[0] ?? "";
+    const afterScan = await fetch(`${ctx.base}/`, { headers: { cookie: pair } });
+    assert.match(await afterScan.text(), /id="chips"/);
+
+    const host = await login(ctx.base);
+    const viaHost = await fetch(`${ctx.base}/api/catalog`, { headers: { cookie: host } });
+    assert.equal(viaHost.status, 200);
+    const guestDenied = await fetch(`${ctx.base}/api/host/house-code`, { headers: { cookie: ctx.guest } });
+    assert.equal(guestDenied.status, 401);
+    const current = await fetch(`${ctx.base}/api/host/house-code`, { headers: { cookie: host } });
+    assert.equal(current.status, 200);
+    const currentBody = await current.json() as { ok: boolean; houseCode: string; qrUrl: string };
+    assert.equal(currentBody.ok, true);
+    assert.equal(currentBody.houseCode, "4821");
+    assert.equal(currentBody.qrUrl, "https://cani.example/?code=4821");
+
+    const named = await postJson(`${ctx.base}/api/chat`, { guestName: "Maya", message: "Garage PIN" });
+    assert.equal(named.status, 200);
+    const namedBody = await named.json() as GuestSnapshot;
+    const requestId = elfReplies(namedBody).at(-1)?.pending?.requestId ?? "";
+    const requestRead = await fetch(`${ctx.base}/api/requests/${requestId}`, { headers: { cookie: pair } });
+    assert.equal(requestRead.status, 200);
+    const requestBody = await requestRead.json() as { id: string; matchCode: string; guestName: string };
+    assert.equal(requestBody.id, requestId);
+    assert.equal(requestBody.guestName, "Maya");
+    assert.match(requestBody.matchCode, /^\d{4}$/);
+
+    const rotated = await postJson(`${ctx.base}/api/host/house-code/rotate`, {}, { cookie: host });
+    assert.equal(rotated.status, 200);
+    const rotatedBody = await rotated.json() as { houseCode: string; qrUrl: string };
+    assert.match(rotatedBody.houseCode, /^[1-9]\d{3}$/);
+    assert.notEqual(rotatedBody.houseCode, "4821");
+    assert.equal(rotatedBody.qrUrl, `https://cani.example/?code=${rotatedBody.houseCode}`);
+
+    const staleCatalog = await fetch(`${ctx.base}/api/catalog`, { headers: { cookie: pair } });
+    assert.equal(staleCatalog.status, 401);
+    const staleChat = await fetch(`${ctx.base}/api/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: pair },
+      body: JSON.stringify({ guestName: "Maya", message: "Netflix login" }),
+    });
+    assert.equal(staleChat.status, 401);
+    const staleRequest = await fetch(`${ctx.base}/api/requests/${requestId}`, { headers: { cookie: pair } });
+    assert.equal(staleRequest.status, 401);
+    const hostStill = await fetch(`${ctx.base}/api/catalog`, { headers: { cookie: host } });
+    assert.equal(hostStill.status, 200);
+
+    const fresh = await unlockGuest(ctx.base, rotatedBody.houseCode);
+    const renewed = await fetch(`${ctx.base}/api/catalog`, { headers: { cookie: fresh } });
+    assert.equal(renewed.status, 200);
+    const poster = await fetch(`${ctx.base}/qr`);
+    const posterHtml = await poster.text();
+    assert.match(posterHtml, new RegExp(`House Code: <strong>${rotatedBody.houseCode}</strong>`));
+    assert.match(posterHtml, new RegExp(`code=${rotatedBody.houseCode}`));
+    const logged = lines.join("\n");
+    assert.doesNotMatch(logged, /cani_guest=/);
+    assert.doesNotMatch(logged, /"houseCode"/);
+  } finally {
+    console.log = original;
+    await ctx.close();
+  }
+});
+
+test("wrong house code locks out after five failures", async () => {
+  const ctx = await start();
+  try {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const response = await postJson(`${ctx.base}/api/guest/auth`, { code: "0000" });
+      assert.equal(response.status, 401);
+    }
+    const locked = await postJson(`${ctx.base}/api/guest/auth`, { code: "0000" });
+    assert.equal(locked.status, 429);
+    assert.ok(Number(locked.headers.get("retry-after")) >= 1);
+    const correct = await postJson(`${ctx.base}/api/guest/auth`, { code: "4821" });
+    assert.equal(correct.status, 429);
+    const scanned = await fetch(`${ctx.base}/?code=4821`, { redirect: "manual" });
+    assert.equal(scanned.status, 429);
   } finally {
     await ctx.close();
   }

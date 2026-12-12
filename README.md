@@ -25,8 +25,8 @@ House-manual notes (auto-share secure notes) may appear in the chat. Passwords d
 
 ## Pages
 
-- `/` — guest chat. Quick actions come from `GET /api/catalog`, which lists shareable vault items as `{ id, title, displayName, tier }` and never includes secrets. Typed requests such as “Hulu access” or “disney+ login” match those titles. “What’s available” returns the same list as tappable replies.
-- `/qr` — printable poster with a real QR code to `/`
+- `/` — House Code gate, then the guest chat. Quick actions come from `GET /api/catalog`, which lists shareable vault items as `{ id, title, displayName, tier }` and never includes secrets. Typed requests such as “Hulu access” or “disney+ login” match those titles. “What’s available” returns the same list as tappable replies.
+- `/qr` — printable poster. The QR opens `/?code=` for the active House Code, and the poster prints that code.
 - `/host` — approval queue, audit log, and status pills for 1Password, xAI Grok, and the webhook
 - `GET /health` — `{ "ok": true }`
 
@@ -100,6 +100,7 @@ See `.env.example`.
 | `PORT` | HTTP port. Railway sets this. |
 | `PUBLIC_URL` | Origin encoded in the QR poster |
 | `HOST_PIN` | Unlocks the host console. Defaults to `1225` in demo mode only |
+| `HOUSE_CODE` | Initial guest House Code. Defaults to `4821`. The host can rotate it live |
 | `OP_SERVICE_ACCOUNT_TOKEN` | Turns on the real SDK. Blank means demo mode |
 | `OP_VAULT_NAME` | Defaults to `Holiday Guests` |
 | `XAI_API_KEY` | Optional xAI key |
@@ -131,6 +132,8 @@ Sessions, the approval queue, and demo share tokens are in memory on one instanc
 
 Host login is `POST /api/host/login` with `{ "pin" }`. The PIN is compared with SHA-256 digests and `crypto.timingSafeEqual`, so the length of the guess is not a timing signal. A correct PIN sets an HMAC-SHA256 `cani_host` cookie: `HttpOnly`, `SameSite=Strict`, and `Secure` when `PUBLIC_URL` is `https://` or the request has `X-Forwarded-Proto: https`. Later host calls use that cookie. `POST /api/host/logout` clears it. Five failed logins from one IP in 15 minutes return `429` with `Retry-After`.
 
+Guests unlock with the House Code before the catalog, chat, or request status will answer. `HOUSE_CODE` sets the code at startup (`4821` when it is blank). The host console can rotate it to a new code from `1000` to `9999` without a restart. `POST /api/guest/auth` with `{ "code" }` and `GET /?code=` both compare the guess with SHA-256 and `crypto.timingSafeEqual`. Five misses from one IP in 15 minutes return `429`. A match sets an HMAC-SHA256 `cani_guest` cookie (`HttpOnly`, `SameSite=Strict`, `Path=/`, `Secure` on HTTPS). The signature is bound to the active House Code, so rotating it signs every guest out. A scan of `/qr` hits `/?code=` and is redirected to `/` with the cookie set, so the code does not stay in the address bar. The House Code and guest cookies are not written to logs. `GET /api/catalog`, `POST /api/chat`, and `GET /api/requests/:id` (including `/status`) return `401` with `{ "error": "House code required", "codeRequired": true }` until a valid `cani_guest` or `cani_host` cookie is present.
+
 Guest chat, share minting, and host routes have in-memory per-IP sliding windows. Every response sends `Content-Security-Policy` (no unsafe inline scripts), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Strict-Transport-Security`, and `Permissions-Policy`. Share URLs, passwords, and the service-account token are not written to logs or `localStorage`.
 
 ## Tests
@@ -139,4 +142,4 @@ Guest chat, share minting, and host routes have in-memory per-IP sliding windows
 npm test
 ```
 
-The suite covers auto-share, host approve, host deny, private-vault and prompt-injection blocks, Grok Bot webhooks, the audit API, signed host login, brute-force lockout, rate limits, security headers, XSS-safe rendering, `/health`, `/`, `/qr`, and `/host`.
+The suite covers auto-share, host approve, host deny, private-vault and prompt-injection blocks, Grok Bot webhooks, the audit API, signed host login, the House Code gate, brute-force lockout, rate limits, security headers, XSS-safe rendering, `/health`, `/`, `/qr`, and `/host`.
