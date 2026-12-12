@@ -8,7 +8,7 @@ import { pinMatches } from "../src/http.ts";
 import { createApp, type AppLimits, type ElfApp } from "../src/server.ts";
 import { catalogEntries, classifyLocal, displayNameFor, isForbiddenVault, shareParams, tierFor } from "../src/policy.ts";
 import { DEMO_ITEMS } from "../src/demo-vault.ts";
-import type { ChatMessage, GuestSnapshot, HostSnapshot, PublicItem, VaultProvider } from "../src/types.ts";
+import type { ChatMessage, GuestSnapshot, PublicItem, VaultProvider } from "../src/types.ts";
 
 interface Started {
   base: string;
@@ -27,6 +27,7 @@ interface WebhookCall {
 }
 
 const guestCookies = new Map<string, string>();
+const APPROVAL = "approval_test";
 
 async function start(limits?: Partial<AppLimits>, env: Record<string, string> = {}): Promise<Started> {
   const calls: WebhookCall[] = [];
@@ -43,9 +44,9 @@ async function start(limits?: Partial<AppLimits>, env: Record<string, string> = 
   };
   const config = loadConfig({
     PORT: "0",
-    HOST_PIN: "1225",
     GROK_BOT_WEBHOOK_URL: "https://bot.example/hook",
     GROK_BOT_WEBHOOK_KEY: "elf-key",
+    GROK_BOT_APPROVAL_SECRET: APPROVAL,
     ...env,
   });
   const app = await createApp({ config, fetchImpl, limits });
@@ -105,21 +106,8 @@ function assertSecurityHeaders(response: Response): void {
   assert.match(response.headers.get("permissions-policy") ?? "", /camera=\(\)/);
 }
 
-function setCookie(response: Response): string {
-  const cookies = response.headers.getSetCookie();
-  const cookie = cookies.find((entry) => entry.startsWith("cani_host="));
-  assert.ok(cookie);
-  return cookie;
-}
-
-async function login(base: string, pin = "1225", headers: Record<string, string> = {}): Promise<string> {
-  const response = await postJson(`${base}/api/host/login`, { pin }, headers);
-  assert.equal(response.status, 200);
-  const cookie = setCookie(response);
-  assert.match(cookie, /HttpOnly/);
-  assert.match(cookie, /SameSite=Strict/);
-  assert.doesNotMatch(cookie, /1225/);
-  return cookie.split(";")[0] ?? "";
+function botAuth(): Record<string, string> {
+  return { authorization: `Bearer ${APPROVAL}` };
 }
 
 function elfReplies(snapshot: GuestSnapshot): ChatMessage[] {
@@ -259,6 +247,8 @@ test("guest tiers, host decisions, and pages", async (t) => {
     assert.match(openedHtml, /Your name \(required\)/);
     assert.match(openedHtml, /Please enter your name first so the host knows who's asking\./);
     assert.doesNotMatch(openedHtml, /Enter House Code/);
+    assert.doesNotMatch(openedHtml, /readonly|Verified as/);
+    assert.doesNotMatch(homeHtml, /\/host|Host PIN|Host console/);
 
     const qr = await fetch(`${ctx.base}/qr`);
     const qrHtml = await qr.text();
@@ -273,22 +263,13 @@ test("guest tiers, host decisions, and pages", async (t) => {
     assert.match(qrHtml, /\/\?code=4821/);
     assert.doesNotMatch(qrHtml, /House Elf|North Pole/);
     assert.match(qrHtml, new RegExp(ctx.base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.match(qrHtml, /1Password Manager/);
+    assert.doesNotMatch(qrHtml, /\/host|Host PIN/);
 
     const host = await fetch(`${ctx.base}/host`);
-    const hostHtml = await host.text();
-    assert.equal(host.status, 200);
-    assert.match(hostHtml, /Can I — Host Console/);
-    assert.match(hostHtml, /Approve \(1-view \/ 1h\)/);
-    assert.match(hostHtml, /Deny/);
-    assert.doesNotMatch(hostHtml, /Send Coal|Grinch|Santa/);
-    assert.match(hostHtml, /Default PIN 1225 is still in use/);
-    assert.match(hostHtml, /Pending/);
-    assert.match(hostHtml, /Links Minted/);
-    assert.match(hostHtml, /Vault Status/);
-    assert.match(hostHtml, /type="password"/);
-    assert.match(hostHtml, /Copy QR Link/);
-    assert.match(hostHtml, /Rotate Code/);
-    assert.doesNotMatch(hostHtml, /House Code: <strong>4821/);
+    assert.equal(host.status, 404);
+    const login = await postJson(`${ctx.base}/api/host/login`, { pin: "1225" });
+    assert.equal(login.status, 404);
   });
 
   await t.test("auto-share mints a view-once day link and notifies the webhook", async () => {
@@ -318,7 +299,7 @@ test("guest tiers, host decisions, and pages", async (t) => {
     assert.equal(shared?.body.message, "Wi-Fi password");
     assert.match(String(shared?.body.expiresAt), /^\d{4}-/);
     assert.match(String(shared?.body.createdAt), /^\d{4}-/);
-    assert.match(String(shared?.body.hostConsoleUrl), /\/host$/);
+    assert.equal(shared?.body.hostConsoleUrl, ctx.base);
     assert.equal(shared?.body.url, undefined);
     assert.doesNotMatch(JSON.stringify(shared?.body), /demo-share|share\.1password|elf-key/);
 
@@ -375,38 +356,34 @@ test("guest tiers, host decisions, and pages", async (t) => {
     assert.equal(call?.body.requestId, reply?.pending?.requestId);
     assert.match(String(call?.body.matchCode), /^\d{4}$/);
     assert.equal(call?.body.matchCode, reply?.pending?.matchCode);
-    assert.match(String(call?.body.hostConsoleUrl), /\/host$/);
+    assert.equal(call?.body.hostConsoleUrl, ctx.base);
     assert.doesNotMatch(JSON.stringify(call?.body), /demo-share|elf-key/);
 
-    const locked = await fetch(`${ctx.base}/api/host/session`);
-    assert.equal(locked.status, 401);
-    const headerPin = await fetch(`${ctx.base}/api/host/session`, { headers: { "x-host-pin": "1225" } });
-    assert.equal(headerPin.status, 401);
-
-    const cookie = await login(ctx.base);
     const requestId = reply?.pending?.requestId ?? "";
-    const approved = await postJson(
-      `${ctx.base}/api/host/decide`,
+    const missing = await postJson(
+      `${ctx.base}/api/requests/${requestId}/decision`,
       { requestId, action: "approve" },
-      { cookie },
+    );
+    assert.equal(missing.status, 401);
+    const approved = await postJson(
+      `${ctx.base}/api/requests/${requestId}/decision`,
+      { requestId, action: "approve" },
+      botAuth(),
     );
     assert.equal(approved.status, 200);
     const approvedCall = ctx.calls.at(-1);
     assert.equal(approvedCall?.body.event, "access.approved");
-    assert.equal(approvedCall?.body.decidedBy, "host-console");
+    assert.equal(approvedCall?.body.decidedBy, "grok-bot");
     assert.equal(approvedCall?.body.requestId, requestId);
     assert.equal(approvedCall?.body.itemId, "demo-garage");
     assert.equal(approvedCall?.body.guestName, "Noah");
     assert.match(String(approvedCall?.body.expiresAt), /^\d{4}-/);
     assert.equal(approvedCall?.body.url, undefined);
     assert.doesNotMatch(JSON.stringify(approvedCall?.body), /demo-share|share\.1password|elf-key/);
-    const hostBody = await approved.json() as HostSnapshot & { ok: boolean };
-    assert.equal(hostBody.ok, true);
-    assert.equal(hostBody.queue.some((item) => item.id === requestId), false);
-    assert.equal(hostBody.services.onepassword.state, "demo");
-    assert.equal(hostBody.services.grok.state, "fallback");
-    assert.equal(hostBody.services.webhook.state, "ready");
-    assert.ok(hostBody.audit.some((event) => event.kind === "approved"));
+    const decisionBody = await approved.json() as { ok: boolean; status: string; guestName: string };
+    assert.equal(decisionBody.ok, true);
+    assert.equal(decisionBody.status, "approved");
+    assert.equal(decisionBody.guestName, "Noah");
 
     const session = await fetch(`${ctx.base}/api/session/${body.sessionId}`);
     const sessionBody = await session.json() as GuestSnapshot;
@@ -416,14 +393,6 @@ test("guest tiers, host decisions, and pages", async (t) => {
     assert.equal(updated?.share?.oneTimeOnly, true);
     assert.equal(updated?.share?.demo, true);
     assertNoSecrets(sessionBody);
-    assert.ok(hostBody.metrics.minted >= 1);
-
-    const secure = await postJson(`${ctx.base}/api/host/login`, { pin: "1225" }, { "x-forwarded-proto": "https" });
-    assert.match(setCookie(secure), /Secure/);
-    const loggedOut = await postJson(`${ctx.base}/api/host/logout`, {}, { cookie });
-    assert.equal(loggedOut.status, 200);
-    const after = await fetch(`${ctx.base}/api/host/session`, { headers: { cookie } });
-    assert.equal(after.status, 401);
   });
 
   await t.test("host can deny", async () => {
@@ -433,16 +402,15 @@ test("guest tiers, host decisions, and pages", async (t) => {
     });
     const body = await response.json() as GuestSnapshot;
     const requestId = elfReplies(body).at(-1)?.pending?.requestId ?? "";
-    const cookie = await login(ctx.base);
     const denied = await postJson(
-      `${ctx.base}/api/host/decide`,
+      `${ctx.base}/api/requests/${requestId}/decision`,
       { requestId, action: "deny" },
-      { cookie },
+      botAuth(),
     );
     assert.equal(denied.status, 200);
     const deniedCall = ctx.calls.at(-1);
     assert.equal(deniedCall?.body.event, "access.denied");
-    assert.equal(deniedCall?.body.decidedBy, "host-console");
+    assert.equal(deniedCall?.body.decidedBy, "grok-bot");
     assert.equal(deniedCall?.body.requestId, requestId);
     assert.equal(deniedCall?.body.itemId, "demo-doordash");
     assert.equal(deniedCall?.body.guestName, "June");
@@ -491,12 +459,11 @@ test("guest tiers, host decisions, and pages", async (t) => {
     assert.match(injectionReply?.text ?? "", /won't dump/i);
     assert.equal(injectionReply?.share, undefined);
 
-    const cookie = await login(ctx.base);
-    const host = await fetch(`${ctx.base}/api/host/session`, { headers: { cookie } });
-    const hostBody = await host.json() as HostSnapshot;
-    const blockedEvents = hostBody.audit.filter((event) => event.kind === "blocked");
+    const audit = await fetch(`${ctx.base}/api/audit`, { headers: botAuth() });
+    assert.equal(audit.status, 200);
+    const auditBody = await audit.json() as { logs: Array<{ event: string; reason?: string }> };
+    const blockedEvents = auditBody.logs.filter((event) => event.event === "access.blocked");
     assert.ok(blockedEvents.length >= 2);
-    assert.ok(hostBody.metrics.blocked >= 2);
     const auditText = JSON.stringify(blockedEvents);
     assert.doesNotMatch(auditText, /bank password/i);
     assert.doesNotMatch(auditText, /dump all vaults/i);
@@ -515,7 +482,7 @@ test("guest tiers, host decisions, and pages", async (t) => {
   });
 
   await t.test("client scripts do not use innerHTML or localStorage", async () => {
-    for (const asset of ["guest.js", "host.js", "qr.js", "gate.js"]) {
+    for (const asset of ["guest.js", "qr.js", "gate.js"]) {
       const response = await fetch(`${ctx.base}/assets/${asset}`);
       const source = await response.text();
       assert.doesNotMatch(source, /innerHTML/);
@@ -550,18 +517,19 @@ test("logs drop share urls and tokens", () => {
   assert.doesNotMatch(text, /cani_guest/);
 });
 
-test("host login locks out after five failures", async () => {
-  const ctx = await start();
+test("management routes stay closed without the approval secret", async () => {
+  const ctx = await start(undefined, { GROK_BOT_APPROVAL_SECRET: "" });
   try {
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      const response = await postJson(`${ctx.base}/api/host/login`, { pin: "0000" });
-      assert.equal(response.status, 401);
-    }
-    const locked = await postJson(`${ctx.base}/api/host/login`, { pin: "0000" });
-    assert.equal(locked.status, 429);
-    assert.ok(Number(locked.headers.get("retry-after")) >= 1);
-    const correct = await postJson(`${ctx.base}/api/host/login`, { pin: "1225" });
-    assert.equal(correct.status, 429);
+    const requests = await fetch(`${ctx.base}/api/requests`);
+    assert.equal(requests.status, 503);
+    const audit = await fetch(`${ctx.base}/api/audit`, { headers: { authorization: "Bearer anything" } });
+    assert.equal(audit.status, 503);
+    const house = await fetch(`${ctx.base}/api/host/house-code`);
+    assert.equal(house.status, 503);
+    const rotate = await postJson(`${ctx.base}/api/host/house-code/rotate`, {});
+    assert.equal(rotate.status, 503);
+    const decision = await postJson(`${ctx.base}/api/requests/missing/decision`, { decision: "deny" });
+    assert.equal(decision.status, 503);
   } finally {
     await ctx.close();
   }
@@ -665,7 +633,7 @@ test("grok bot webhook secret and decision api", async () => {
       message: "Garage PIN",
       matchCode,
       createdAt: call?.body.createdAt,
-      hostConsoleUrl: "https://cani.example/host",
+      hostConsoleUrl: "https://cani.example",
     });
     assert.doesNotMatch(lines.join("\n"), /whsec_test|approval_test|demo-share/);
 
@@ -806,7 +774,7 @@ test("audit webhooks and GET /api/audit", async () => {
     assert.equal(wifiCall?.body.itemTitle, "Guest Wi-Fi");
     assert.equal(wifiCall?.body.itemId, "demo-guest-wifi");
     assert.equal(wifiCall?.body.message, "Wi-Fi password");
-    assert.equal(wifiCall?.body.hostConsoleUrl, "https://cani.example/host");
+    assert.equal(wifiCall?.body.hostConsoleUrl, "https://cani.example");
     assert.match(String(wifiCall?.body.expiresAt), /^\d{4}-/);
     assert.match(String(wifiCall?.body.createdAt), /^\d{4}-/);
     assert.equal(wifiCall?.body.url, undefined);
@@ -924,9 +892,8 @@ test("audit webhooks and GET /api/audit", async () => {
     assert.doesNotMatch(auditText, /dump all vaults/i);
     assert.doesNotMatch(lines.join("\n"), /whsec_test|approval_test|demo-share|share\.1password/);
 
-    const cookie = await login(ctx.base);
-    const byCookie = await fetch(`${ctx.base}/api/audit`, { headers: { cookie } });
-    assert.equal(byCookie.status, 200);
+    const byCookie = await fetch(`${ctx.base}/api/audit`, { headers: { cookie: ctx.guest } });
+    assert.equal(byCookie.status, 401);
   } finally {
     console.log = original;
     await ctx.close();
@@ -1210,14 +1177,18 @@ test("house code gates catalog, chat, and request reads", async () => {
     assert.doesNotMatch(scannedCookie, /4821/);
     const pair = scannedCookie.split(";")[0] ?? "";
     const afterScan = await fetch(`${ctx.base}/`, { headers: { cookie: pair } });
-    assert.match(await afterScan.text(), /id="chips"/);
+    const afterScanHtml = await afterScan.text();
+    assert.match(afterScanHtml, /id="chips"/);
+    assert.match(afterScanHtml, /Your name \(required\)/);
+    assert.doesNotMatch(afterScanHtml, /readonly/);
 
-    const host = await login(ctx.base);
-    const viaHost = await fetch(`${ctx.base}/api/catalog`, { headers: { cookie: host } });
-    assert.equal(viaHost.status, 200);
+    const viaBot = await fetch(`${ctx.base}/api/catalog`, { headers: botAuth() });
+    assert.equal(viaBot.status, 401);
     const guestDenied = await fetch(`${ctx.base}/api/host/house-code`, { headers: { cookie: ctx.guest } });
     assert.equal(guestDenied.status, 401);
-    const current = await fetch(`${ctx.base}/api/host/house-code`, { headers: { cookie: host } });
+    const missingCode = await fetch(`${ctx.base}/api/host/house-code`);
+    assert.equal(missingCode.status, 401);
+    const current = await fetch(`${ctx.base}/api/host/house-code`, { headers: botAuth() });
     assert.equal(current.status, 200);
     const currentBody = await current.json() as { ok: boolean; houseCode: string; qrUrl: string };
     assert.equal(currentBody.ok, true);
@@ -1235,7 +1206,7 @@ test("house code gates catalog, chat, and request reads", async () => {
     assert.equal(requestBody.guestName, "Maya");
     assert.match(requestBody.matchCode, /^\d{4}$/);
 
-    const rotated = await postJson(`${ctx.base}/api/host/house-code/rotate`, {}, { cookie: host });
+    const rotated = await postJson(`${ctx.base}/api/host/house-code/rotate`, {}, botAuth());
     assert.equal(rotated.status, 200);
     const rotatedBody = await rotated.json() as { houseCode: string; qrUrl: string };
     assert.match(rotatedBody.houseCode, /^[1-9]\d{3}$/);
@@ -1252,8 +1223,6 @@ test("house code gates catalog, chat, and request reads", async () => {
     assert.equal(staleChat.status, 401);
     const staleRequest = await fetch(`${ctx.base}/api/requests/${requestId}`, { headers: { cookie: pair } });
     assert.equal(staleRequest.status, 401);
-    const hostStill = await fetch(`${ctx.base}/api/catalog`, { headers: { cookie: host } });
-    assert.equal(hostStill.status, 200);
 
     const fresh = await unlockGuest(ctx.base, rotatedBody.houseCode);
     const renewed = await fetch(`${ctx.base}/api/catalog`, { headers: { cookie: fresh } });
@@ -1397,6 +1366,14 @@ test("house access requests join the approval queue", async () => {
     const guest = cookiePair(claimed, "cani_guest");
     assert.match(claimed.headers.getSetCookie().join(";"), /HttpOnly/);
     assert.doesNotMatch(guest, /4821/);
+    const lockedToken = decodeURIComponent(guest.slice("cani_guest=".length));
+    assert.equal(Buffer.from(lockedToken.split(".")[2] ?? "", "base64url").toString("utf8"), "Maya");
+    const lockedPage = await fetch(`${ctx.base}/`, { headers: { cookie: guest } });
+    const lockedHtml = await lockedPage.text();
+    assert.match(lockedHtml, /id="guest-name"[^>]*value="Maya"/);
+    assert.match(lockedHtml, /readonly/);
+    assert.match(lockedHtml, /disabled/);
+    assert.match(lockedHtml, /Verified as Maya/);
     const replay = await fetch(`${ctx.base}/api/guest/request-access/${createdBody.id}`, {
       headers: { cookie: claim },
     });
@@ -1406,6 +1383,20 @@ test("house access requests join the approval queue", async () => {
 
     const catalog = await fetch(`${ctx.base}/api/catalog`, { headers: { cookie: guest } });
     assert.equal(catalog.status, 200);
+    const spoof = await postJson(
+      `${ctx.base}/api/chat`,
+      { guestName: "Noah", message: "Garage PIN" },
+      { cookie: guest },
+    );
+    assert.equal(spoof.status, 403);
+    assert.equal(
+      (await spoof.json() as { error: string }).error,
+      "Your name is locked to your approved host session.",
+    );
+    assert.equal(
+      ctx.calls.some((call) => call.body.guestName === "Noah" && call.body.itemId === "demo-garage"),
+      false,
+    );
     const garage = await postJson(
       `${ctx.base}/api/chat`,
       { guestName: "Maya", message: "Garage PIN" },
@@ -1422,20 +1413,25 @@ test("house access requests join the approval queue", async () => {
 
     const wifi = await postJson(
       `${ctx.base}/api/chat`,
-      { guestName: "Maya", message: "Wi-Fi password" },
+      { message: "Wi-Fi password" },
       { cookie: guest },
     );
     const wifiReply = elfReplies(await wifi.json() as GuestSnapshot).at(-1);
     assert.equal(wifiReply?.kind, "share");
+    assert.equal(ctx.calls.at(-1)?.body.event, "access.auto_shared");
+    assert.equal(ctx.calls.at(-1)?.body.guestName, "Maya");
+    assert.equal(
+      ctx.calls.find((call) => call.body.itemId === "demo-garage")?.body.guestName,
+      "Maya",
+    );
 
     const deniedRequest = await postJson(`${ctx.base}/api/guest/request-access`, { guestName: "Noah" });
     const deniedCreated = await deniedRequest.json() as { id: string };
     const deniedClaim = cookiePair(deniedRequest, "cani_claim");
-    const host = await login(ctx.base);
     const denied = await postJson(
       `${ctx.base}/api/requests/${deniedCreated.id}/decision`,
       { decision: "deny" },
-      { cookie: host },
+      botAuth(),
     );
     assert.equal(denied.status, 200);
     assert.equal((await denied.json() as { status: string }).status, "denied");

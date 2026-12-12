@@ -21,7 +21,7 @@ function head(title: string): string {
 <meta name="theme-color" content="#09090b">
 <title>${escapeHtml(title)}</title>
 <link rel="icon" href="${icon}">
-<link rel="stylesheet" href="/assets/app.css?v=11">
+<link rel="stylesheet" href="/assets/app.css?v=12">
 </head>`;
 }
 
@@ -48,13 +48,14 @@ export function guestPage(boot: {
   demo: boolean;
   vault: string;
   unlocked: boolean;
+  lockedName?: string;
   invalidCode: boolean;
   locked: boolean;
 }): string {
   const bootJson = JSON.stringify({ demo: boot.demo }).replace(/</g, "\\u003c");
-  const surface = boot.unlocked ? guestChat() : houseGate(boot.invalidCode, boot.locked);
+  const surface = boot.unlocked ? guestChat(boot.lockedName) : houseGate(boot.invalidCode, boot.locked);
   const script = boot.unlocked
-    ? `<script type="application/json" id="boot">${bootJson}</script>\n<script src="/assets/guest.js?v=10"></script>`
+    ? `<script type="application/json" id="boot">${bootJson}</script>\n<script src="/assets/guest.js?v=12"></script>`
     : `<script src="/assets/gate.js?v=11"></script>`;
   return `${head("Can I")}
 <body class="app">
@@ -68,7 +69,7 @@ export function guestPage(boot: {
       <li><span class="dot wait"></span><p><strong>Needs approval</strong> Garage, smart lock, and DoorDash wait for the host.</p></li>
       <li><span class="dot block"></span><p><strong>Out of scope</strong> Banks, brokerage, SSH, and private vaults are not connected.</p></li>
     </ul>
-    <p class="story-links"><a href="/qr">QR poster</a><a href="/host">Host console</a></p>
+    <p class="story-links"><a href="/qr">QR poster</a></p>
   </section>
   <section class="phone" aria-label="${boot.unlocked ? "Guest chat" : "House code"}">
     ${phoneMast(boot.demo)}
@@ -117,11 +118,16 @@ function houseGate(invalidCode: boolean, locked: boolean): string {
   </div>`;
 }
 
-function guestChat(): string {
-  return `<form class="name-row" id="name-form" autocomplete="off">
-      <label for="guest-name">Your name <span class="req" aria-hidden="true">*</span></label>
+function guestChat(lockedName?: string): string {
+  const name = lockedName
+    ? `<label for="guest-name">Your name</label>
+      <input id="guest-name" name="guestName" maxlength="40" value="${escapeHtml(lockedName)}" readonly disabled class="locked" aria-describedby="name-lock">
+      <p class="lock-badge" id="name-lock">Verified as ${escapeHtml(lockedName)}</p>`
+    : `<label for="guest-name">Your name <span class="req" aria-hidden="true">*</span></label>
       <input id="guest-name" name="guestName" maxlength="40" required placeholder="Your name (required)" autocomplete="name" enterkeyhint="next" aria-describedby="name-hint">
-      <p class="name-hint" id="name-hint" hidden>Please enter your name first so the host knows who's asking.</p>
+      <p class="name-hint" id="name-hint" hidden>Please enter your name first so the host knows who's asking.</p>`;
+  return `<form class="name-row" id="name-form" autocomplete="off">
+      ${name}
     </form>
     <ol class="thread" id="thread" aria-live="polite">
       <li class="bubble elf">
@@ -154,7 +160,7 @@ export function qrPage(guestUrl: string, svg: string, houseCode: string): string
     <div class="qr-well"><div class="qr" role="img" aria-label="QR code for Can I">${svg}</div></div>
     <p class="house-code-badge">House Code: <strong>${safeCode}</strong></p>
     <p class="guest-url" id="guest-url">${safeUrl}</p>
-    <p class="poster-foot">One-time links from the guest vault. Private vaults are not connected.</p>
+    <p class="poster-foot">One-time links from the guest vault. Private vaults are not connected. Host approvals, audit logs, and House Code management are handled via 1Password Manager.</p>
   </article>
   <div class="actions">
     <button type="button" id="print">Print</button>
@@ -164,86 +170,6 @@ export function qrPage(guestUrl: string, svg: string, houseCode: string): string
   </div>
 </main>
 <script src="/assets/qr.js?v=7"></script>
-</body>
-</html>`;
-}
-
-export function hostPage(boot: { demo: boolean; pinConfigured: boolean; defaultPin: boolean }): string {
-  const bootJson = JSON.stringify({
-    demo: boot.demo,
-    pinConfigured: boot.pinConfigured,
-    defaultPin: boot.defaultPin,
-  }).replace(/</g, "\\u003c");
-  const warning = boot.defaultPin
-    ? `<p class="warn-badge">Default PIN 1225 is still in use.</p>`
-    : "";
-  const missing = boot.pinConfigured
-    ? ""
-    : `<p class="hint warn">Set HOST_PIN before this console will unlock.</p>`;
-  return `${head("Can I — Host Console")}
-<body class="console-body">
-<main class="ledger-wrap">
-  <form class="gate" id="gate" autocomplete="off">
-    ${mark()}
-    <p class="kicker">Host</p>
-    <h1>Can I — Host Console</h1>
-    <p>Sign in to approve a one-time link or deny the request.</p>
-    ${missing}
-    ${warning}
-    <label class="sr" for="pin">Host PIN</label>
-    <input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="64" placeholder="Host PIN" required>
-    <button type="submit">Unlock</button>
-    <p class="gate-error" id="gate-error" hidden></p>
-  </form>
-  <section class="console" id="console" hidden>
-    <header class="console-head">
-      <div>
-        <p class="kicker">Host</p>
-        <h1>Can I — Host Console</h1>
-        <p class="hint">Approve (1-view / 1h) or Deny. The guest chat updates automatically.</p>
-      </div>
-      <div class="console-tools">
-        <a class="text-link" href="/">Guest chat</a>
-        <button type="button" id="logout" class="ghost">Lock</button>
-      </div>
-    </header>
-    ${warning}
-    <section class="house-panel" id="house-panel">
-      <h2>House Code</h2>
-      <p class="house-code-live"><span>Active code</span> <strong id="house-code-value">————</strong></p>
-      <div class="request-actions">
-        <button type="button" id="copy-qr">Copy QR Link</button>
-        <button type="button" id="rotate-code" class="ghost">Rotate Code</button>
-      </div>
-      <p class="hint" id="house-code-note" hidden></p>
-    </section>
-    <div class="kpis" id="kpis">
-      <article><span>Pending</span><strong id="kpi-pending">0</strong></article>
-      <article><span>Links Minted</span><strong id="kpi-minted">0</strong></article>
-      <article><span>Blocked</span><strong id="kpi-blocked">0</strong></article>
-      <article><span>Vault Status</span><strong id="kpi-vault">—</strong></article>
-    </div>
-    <div class="console-grid">
-      <section>
-        <h2>Approval queue</h2>
-        <div id="queue" class="stack"></div>
-      </section>
-      <section>
-        <h2>Audit</h2>
-        <div class="filters" id="filters">
-          <button type="button" data-filter="all" class="on">All</button>
-          <button type="button" data-filter="share_minted">Minted</button>
-          <button type="button" data-filter="blocked">Blocked</button>
-          <button type="button" data-filter="approved">Approved</button>
-          <button type="button" data-filter="denied">Denied</button>
-        </div>
-        <ol id="audit" class="audit"></ol>
-      </section>
-    </div>
-  </section>
-</main>
-<script type="application/json" id="boot">${bootJson}</script>
-<script src="/assets/host.js?v=10"></script>
 </body>
 </html>`;
 }

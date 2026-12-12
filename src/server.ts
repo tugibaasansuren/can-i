@@ -11,22 +11,18 @@ import { createHouseAccessRequest, decideRequest, handleGuestMessage, type ElfDe
 import {
   CLAIM_COOKIE,
   claimCookie,
-  clearHostCookie,
   clientIp,
   cookieSecure,
-  guestCookieValid,
   guestSessionCookie,
   GUEST_COOKIE,
   headerValue,
-  hostCookieValid,
-  hostSessionCookie,
   HttpError,
   isRecord,
   mintGuestCookie,
-  mintHostCookie,
   pinMatches,
   publicBase,
   readCookie,
+  readGuestPass,
   readJson,
   sendHtml,
   sendJson,
@@ -34,7 +30,7 @@ import {
   sendText,
   startSse,
   tooMany,
-  HOST_COOKIE,
+  type GuestPass,
 } from "./http.ts";
 import { SlidingWindow, type WindowLimit } from "./limit.ts";
 import { logEvent } from "./log.ts";
@@ -42,13 +38,12 @@ import { createLiveVault, vaultErrorDetail } from "./op-vault.ts";
 import {
   demoSharePage,
   guestPage,
-  hostPage,
   notFoundPage,
   qrPage,
 } from "./pages.ts";
 import { catalogEntries } from "./policy.ts";
 import { Store } from "./store.ts";
-import type { HostSnapshot, ServiceStatus, Services, VaultProvider } from "./types.ts";
+import type { ServiceStatus, VaultProvider } from "./types.ts";
 
 const require = createRequire(import.meta.url);
 const qrcode = require("qrcode") as {
@@ -67,7 +62,6 @@ const publicDir = join(dirname(fileURLToPath(import.meta.url)), "../public");
 const assets: Record<string, { body: string; type: string }> = {
   "/assets/app.css": { body: readFileSync(join(publicDir, "app.css"), "utf8"), type: "text/css; charset=utf-8" },
   "/assets/guest.js": { body: readFileSync(join(publicDir, "guest.js"), "utf8"), type: "text/javascript; charset=utf-8" },
-  "/assets/host.js": { body: readFileSync(join(publicDir, "host.js"), "utf8"), type: "text/javascript; charset=utf-8" },
   "/assets/qr.js": { body: readFileSync(join(publicDir, "qr.js"), "utf8"), type: "text/javascript; charset=utf-8" },
   "/assets/gate.js": { body: readFileSync(join(publicDir, "gate.js"), "utf8"), type: "text/javascript; charset=utf-8" },
 };
@@ -110,50 +104,12 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
   const chatLimiter = new SlidingWindow(limits.chat);
   const mintLimiter = new SlidingWindow(limits.mint);
   const hostLimiter = new SlidingWindow(limits.host);
-  const loginFailures = new SlidingWindow(limits.login);
   const guestCodeFailures = new SlidingWindow(limits.login);
   const guestAccessLimiter = new SlidingWindow(limits.guestAccess);
-  const revokedSessions = new Set<string>();
   let houseCode = config.houseCode;
   const demoVault = vault instanceof DemoVault ? vault : null;
-  let webhookState: "idle" | "ok" | "error" = "idle";
 
   const opStatus: ServiceStatus = vaultStatus(config, vault);
-
-  function services(): Services {
-    let webhook: ServiceStatus;
-    if (!config.webhookUrl) {
-      webhook = { state: "off", detail: "Not configured" };
-    } else if (webhookState === "error") {
-      webhook = { state: "error", detail: "Last POST failed" };
-    } else if (!config.webhookSecret) {
-      webhook = { state: "ready", detail: "URL set, no secret" };
-    } else {
-      webhook = { state: "ready", detail: "Bearer token" };
-    }
-    return {
-      onepassword: opStatus,
-      grok: config.xaiKey
-        ? { state: "live", detail: config.xaiModel }
-        : { state: "fallback", detail: "Built-in replies" },
-      webhook,
-    };
-  }
-
-  function vaultLabel(): string {
-    if (opStatus.state === "error") return "Down";
-    if (opStatus.state === "live") return "Isolated";
-    return "Demo";
-  }
-
-  function hostSnapshot(): HostSnapshot {
-    return {
-      queue: store.queue(),
-      audit: store.audit(),
-      services: services(),
-      metrics: store.metrics(vaultLabel()),
-    };
-  }
 
   function deps(base: string, ip: string): ElfDeps {
     return {
@@ -162,10 +118,7 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
       store,
       fetchImpl,
       publicBase: base,
-      onWebhook(result) {
-        if (result === "ok") webhookState = "ok";
-        if (result === "error") webhookState = "error";
-      },
+      onWebhook() {},
       allowMint: () => mintLimiter.attempt(ip).ok,
     };
   }
@@ -175,36 +128,15 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
     return match?.[1] ?? "";
   }
 
-  function botAuthorized(req: IncomingMessage): boolean {
-    return pinMatches(bearerToken(req), config.approvalSecret);
-  }
-
-  function assertHostOrBot(req: IncomingMessage): void {
-    if (botAuthorized(req)) {
-      const pace = hostLimiter.attempt(clientIp(req));
-      if (!pace.ok) throw tooMany(pace.retryAfter);
-      return;
-    }
-    assertHost(req);
-  }
-
-  function assertHost(req: IncomingMessage): void {
-    if (!config.hostPin) {
-      throw new HttpError(503, "Set HOST_PIN before opening the host console.");
+  function assertBot(req: IncomingMessage): void {
+    if (!config.approvalSecret) {
+      throw new HttpError(503, "Set GROK_BOT_APPROVAL_SECRET before the host can decide.");
     }
     const pace = hostLimiter.attempt(clientIp(req));
     if (!pace.ok) throw tooMany(pace.retryAfter);
-    const token = readCookie(req, HOST_COOKIE);
-    if (token && revokedSessions.has(token)) {
-      throw new HttpError(401, "Sign in to open the console.");
+    if (!pinMatches(bearerToken(req), config.approvalSecret)) {
+      throw new HttpError(401, "A bearer token is required.");
     }
-    if (hostCookieValid(token)) return;
-    throw new HttpError(401, "Sign in to open the console.");
-  }
-
-  function guardHost(req: IncomingMessage): void {
-    const pace = hostLimiter.attempt(clientIp(req));
-    if (!pace.ok) throw tooMany(pace.retryAfter);
   }
 
   const server = createServer((req, res) => {
@@ -261,10 +193,12 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
         );
         return;
       }
+      const pass = guestPass(req);
       sendHtml(res, 200, guestPage({
         demo: vault.mode === "demo",
         vault: vault.vaultName,
-        unlocked: guestAuthorized(req),
+        unlocked: pass !== null,
+        lockedName: pass?.lockedName,
         invalidCode: url.searchParams.get("invalid_code") === "1",
         locked: url.searchParams.get("locked") === "1",
       }));
@@ -275,15 +209,6 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
       const guestUrl = houseEntryUrl(req);
       const svg = await qrSvg(guestUrl);
       sendHtml(res, 200, qrPage(guestUrl, svg, houseCode));
-      return;
-    }
-
-    if (method === "GET" && path === "/host") {
-      sendHtml(res, 200, hostPage({
-        demo: vault.mode === "demo",
-        pinConfigured: config.hostPin.length > 0,
-        defaultPin: config.hostPin === "1225",
-      }));
       return;
     }
 
@@ -316,12 +241,12 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
       const pace = chatLimiter.attempt(ip);
       if (!pace.ok) throw tooMany(pace.retryAfter);
       if (!isRecord(body)) throw new HttpError(400, "Invalid JSON");
+      const guestName = resolveChatName(body, guestPass(req));
       const message = cleanText(body.message, 400);
       if (!message) throw new HttpError(400, "Ask for something.");
       if (typeof body.message === "string" && body.message.trim().length > 400) {
         throw new HttpError(400, "That message is too long.");
       }
-      const guestName = requireGuestName(body.guestName);
       const sessionId = cleanSessionId(body.sessionId);
       const itemId = cleanItemId(body.itemId);
       const snapshot = await handleGuestMessage(deps(publicBase(req, config), ip), {
@@ -387,59 +312,22 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
       return;
     }
 
-    if (method === "POST" && (path === "/api/host/login" || path === "/api/host/unlock")) {
-      await loginHost(req, res);
-      return;
-    }
-
-    if (method === "POST" && path === "/api/host/logout") {
-      guardHost(req);
-      const token = readCookie(req, HOST_COOKIE);
-      if (token) {
-        revokedSessions.add(token);
-        if (revokedSessions.size > 2000) {
-          const oldest = revokedSessions.values().next().value;
-          if (oldest) revokedSessions.delete(oldest);
-        }
-      }
-      res.setHeader("set-cookie", clearHostCookie(cookieSecure(req, config)));
-      sendJson(res, 200, { ok: true });
-      return;
-    }
-
-    if (path === "/api/host/session" && method === "GET") {
-      assertHost(req);
-      sendJson(res, 200, hostSnapshot());
-      return;
-    }
-
     if (path === "/api/host/house-code" && method === "GET") {
-      assertHost(req);
+      assertBot(req);
       sendJson(res, 200, houseCodePayload(req));
       return;
     }
 
     if (path === "/api/host/house-code/rotate" && method === "POST") {
-      assertHost(req);
+      assertBot(req);
       rotateHouseCode();
       sendJson(res, 200, houseCodePayload(req));
       return;
     }
 
-    if (path === "/api/host/events" && method === "GET") {
-      assertHost(req);
-      startSse(req, res, (write) => {
-        write(hostSnapshot());
-        return store.subscribe((topic) => {
-          if (topic.kind === "host") write(hostSnapshot());
-        });
-      });
-      return;
-    }
-
     const requestList = path === "/api/requests";
     if (requestList && method === "GET") {
-      assertHostOrBot(req);
+      assertBot(req);
       sendJson(res, 200, { ok: true, requests: store.listRequests() });
       return;
     }
@@ -460,7 +348,7 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
 
     const requestDecision = path.match(/^\/api\/requests\/([^/]+)\/decision$/);
     if (requestDecision && method === "POST") {
-      assertHostOrBot(req);
+      assertBot(req);
       const requestId = decodeURIComponent(requestDecision[1] ?? "");
       const body = await readJson(req);
       if (!isRecord(body)) throw new HttpError(400, "Invalid JSON");
@@ -468,12 +356,11 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
       if (!requestId || requestId.length > 80 || !action) {
         throw new HttpError(400, "Choose approve or deny.");
       }
-      const decidedBy = botAuthorized(req) ? "grok-bot" : "host-console";
       const result = await decideRequest(
         deps(publicBase(req, config), clientIp(req)),
         requestId,
         action,
-        decidedBy,
+        "grok-bot",
       );
       if (!result.ok) throw new HttpError(result.status, result.error);
       sendJson(res, 200, {
@@ -488,26 +375,8 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
     }
 
     if (path === "/api/audit" && method === "GET") {
-      assertHostOrBot(req);
+      assertBot(req);
       sendJson(res, 200, { ok: true, logs: store.auditLogs() });
-      return;
-    }
-
-    if (path === "/api/host/decide" && method === "POST") {
-      assertHost(req);
-      const body = await readJson(req);
-      if (!isRecord(body)) throw new HttpError(400, "Invalid JSON");
-      const requestId = typeof body.requestId === "string" ? body.requestId : "";
-      const action = body.action === "approve" || body.action === "deny" ? body.action : null;
-      if (!requestId || requestId.length > 80 || !action) throw new HttpError(400, "Choose approve or deny.");
-      const result = await decideRequest(
-        deps(publicBase(req, config), clientIp(req)),
-        requestId,
-        action,
-        "host-console",
-      );
-      if (!result.ok) throw new HttpError(result.status, result.error);
-      sendJson(res, 200, { ok: true, ...hostSnapshot() });
       return;
     }
 
@@ -519,10 +388,12 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
     sendHtml(res, 404, notFoundPage());
   }
 
+  function guestPass(req: IncomingMessage): GuestPass | null {
+    return readGuestPass(readCookie(req, GUEST_COOKIE), houseCode);
+  }
+
   function guestAuthorized(req: IncomingMessage): boolean {
-    const host = readCookie(req, HOST_COOKIE);
-    if (host && !revokedSessions.has(host) && hostCookieValid(host)) return true;
-    return guestCookieValid(readCookie(req, GUEST_COOKIE), houseCode);
+    return guestPass(req) !== null;
   }
 
   function assertGuest(req: IncomingMessage): void {
@@ -635,7 +506,10 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
     };
     if (request.status === "approved" && !request.claimed) {
       request.claimed = true;
-      res.setHeader("set-cookie", guestSessionCookie(mintGuestCookie(houseCode), cookieSecure(req, config)));
+      res.setHeader(
+        "set-cookie",
+        guestSessionCookie(mintGuestCookie(houseCode, request.guestName), cookieSecure(req, config)),
+      );
     }
     sendJson(res, 200, body);
   }
@@ -645,33 +519,6 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
     const code = isRecord(body) && typeof body.code === "string" ? body.code : "";
     acceptHouseCode(clientIp(req), code);
     res.setHeader("set-cookie", guestSessionCookie(mintGuestCookie(houseCode), cookieSecure(req, config)));
-    sendJson(res, 200, { ok: true });
-  }
-
-  async function loginHost(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (!config.hostPin) throw new HttpError(503, "Set HOST_PIN before opening the host console.");
-    const ip = clientIp(req);
-    const pace = hostLimiter.attempt(ip);
-    if (!pace.ok) throw tooMany(pace.retryAfter);
-    const locked = loginFailures.status(ip);
-    if (!locked.ok) {
-      throw new HttpError(429, "Too many attempts. Try again later.", {
-        "retry-after": String(locked.retryAfter),
-      });
-    }
-    const body = await readJson(req);
-    const pin = isRecord(body) && typeof body.pin === "string" ? body.pin : "";
-    if (pin.length > 64 || !pinMatches(pin, config.hostPin)) {
-      const fail = loginFailures.attempt(ip);
-      if (!fail.ok) {
-        throw new HttpError(429, "Too many attempts. Try again later.", {
-          "retry-after": String(fail.retryAfter),
-        });
-      }
-      throw new HttpError(401, "That PIN does not open the console.");
-    }
-    loginFailures.reset(ip);
-    res.setHeader("set-cookie", hostSessionCookie(mintHostCookie(), cookieSecure(req, config)));
     sendJson(res, 200, { ok: true });
   }
 
@@ -704,6 +551,16 @@ function cleanText(value: unknown, max: number): string {
 }
 
 const NAME_REQUIRED = "Please enter your name first so the host knows who's asking.";
+const NAME_LOCKED = "Your name is locked to your approved host session.";
+
+function resolveChatName(body: Record<string, unknown>, pass: GuestPass | null): string {
+  if (pass?.lockedName) {
+    const supplied = typeof body.guestName === "string" ? body.guestName.trim() : "";
+    if (supplied && supplied !== pass.lockedName) throw new HttpError(403, NAME_LOCKED);
+    return pass.lockedName;
+  }
+  return requireGuestName(body.guestName);
+}
 
 function requireGuestName(value: unknown): string {
   if (typeof value !== "string") throw new HttpError(400, NAME_REQUIRED);

@@ -158,25 +158,39 @@ function guestMacKey(houseCode: string): Buffer {
   return createHmac("sha256", cookieSecret).update(`cani-guest\0${houseCode}`).digest();
 }
 
-export function mintGuestCookie(houseCode: string): string {
+export interface GuestPass {
+  lockedName?: string;
+}
+
+export function mintGuestCookie(houseCode: string, lockedName = ""): string {
   const exp = Date.now() + 12 * 60 * 60 * 1000;
   const nonce = randomBytes(16).toString("base64url");
-  const body = `${exp}.${nonce}`;
+  const name = lockedName ? Buffer.from(lockedName, "utf8").toString("base64url") : "";
+  const body = `${exp}.${nonce}.${name}`;
   const mac = createHmac("sha256", guestMacKey(houseCode)).update(body).digest("base64url");
   return `${body}.${mac}`;
 }
 
-export function guestCookieValid(value: string | undefined, houseCode: string): boolean {
-  if (!value || !houseCode) return false;
+export function readGuestPass(value: string | undefined, houseCode: string): GuestPass | null {
+  if (!value || !houseCode) return null;
   const parts = value.split(".");
-  if (parts.length !== 3) return false;
+  if (parts.length !== 4) return null;
   const expRaw = parts[0] ?? "";
   const nonce = parts[1] ?? "";
-  const mac = parts[2] ?? "";
+  const name = parts[2] ?? "";
+  const mac = parts[3] ?? "";
   const exp = Number(expRaw);
-  if (!expRaw || !nonce || !mac || !Number.isFinite(exp) || exp < Date.now()) return false;
-  const expected = createHmac("sha256", guestMacKey(houseCode)).update(`${expRaw}.${nonce}`).digest("base64url");
-  return safeEqual(mac, expected);
+  if (!expRaw || !nonce || !mac || !Number.isFinite(exp) || exp < Date.now()) return null;
+  const expected = createHmac("sha256", guestMacKey(houseCode)).update(`${expRaw}.${nonce}.${name}`).digest("base64url");
+  if (!safeEqual(mac, expected)) return null;
+  if (!name) return {};
+  const lockedName = Buffer.from(name, "base64url").toString("utf8");
+  if (!lockedName || lockedName.length > 40 || lockedName !== lockedName.trim()) return null;
+  return { lockedName };
+}
+
+export function guestCookieValid(value: string | undefined, houseCode: string): boolean {
+  return readGuestPass(value, houseCode) !== null;
 }
 
 export function guestSessionCookie(token: string, secure: boolean): string {

@@ -137,6 +137,8 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .name-row label { color: var(--muted); font-size: 0.78rem; }
 .name-row .req { color: var(--amber); }
 .name-hint { margin: 0; color: #fecdd3; font-size: 0.78rem; line-height: 1.4; }
+.lock-badge { margin: 0; color: #a7f3d0; font-size: 0.78rem; line-height: 1.4; }
+#guest-name.locked { color: var(--text); border-color: rgba(16, 185, 129, 0.55); }
 .gate-body {
   display: flex;
   flex-direction: column;

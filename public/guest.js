@@ -11,22 +11,26 @@ let source = null;
 let pollTimer = 0;
 let sending = false;
 
-nameInput.value = sessionStorage.getItem("cani-name") || "";
-nameInput.addEventListener("input", () => {
-  sessionStorage.setItem("cani-name", nameInput.value);
-  if (trimmedName()) clearNameHint();
-});
-nameForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  if (trimmedName()) input.focus();
-  else showNameHint();
-});
+const nameLocked = nameInput.readOnly || nameInput.disabled;
+if (!nameLocked) {
+  nameInput.value = sessionStorage.getItem("cani-name") || "";
+  nameInput.addEventListener("input", () => {
+    sessionStorage.setItem("cani-name", nameInput.value);
+    if (trimmedName()) clearNameHint();
+  });
+  nameForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (trimmedName()) input.focus();
+    else showNameHint();
+  });
+}
 
 function trimmedName() {
   return nameInput.value.trim();
 }
 
 function showNameHint() {
+  if (nameLocked || !nameHint) return;
   nameInput.classList.add("missing");
   nameInput.setAttribute("aria-invalid", "true");
   nameHint.hidden = false;
@@ -34,6 +38,7 @@ function showNameHint() {
 }
 
 function clearNameHint() {
+  if (!nameHint) return;
   nameInput.classList.remove("missing");
   nameInput.removeAttribute("aria-invalid");
   nameHint.hidden = true;

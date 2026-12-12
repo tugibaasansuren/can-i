@@ -2,7 +2,6 @@ export interface Config {
   port: number;
   demo: boolean;
   token: string;
-  hostPin: string;
   xaiKey: string;
   xaiModel: string;
   webhookUrl: string;
@@ -23,14 +22,12 @@ function trimmed(env: NodeJS.ProcessEnv, key: string): string {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const token = trimmed(env, "OP_SERVICE_ACCOUNT_TOKEN");
   const demo = token.length === 0;
-  const hostFromEnv = trimmed(env, "HOST_PIN");
   const portRaw = trimmed(env, "PORT");
   const port = portRaw ? Number(portRaw) : 3000;
   return {
     port: Number.isFinite(port) && port >= 0 ? port : 3000,
     demo,
     token,
-    hostPin: hostFromEnv || (demo ? "1225" : ""),
     xaiKey: trimmed(env, "XAI_API_KEY"),
     xaiModel: trimmed(env, "XAI_MODEL") || "grok-3-mini",
     webhookUrl: trimmed(env, "GROK_BOT_WEBHOOK_URL"),

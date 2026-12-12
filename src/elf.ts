@@ -213,7 +213,7 @@ export async function handleGuestMessage(deps: ElfDeps, input: GuestInput): Prom
       message,
       matchCode: request.matchCode,
       createdAt: request.createdAt,
-      hostConsoleUrl: `${deps.publicBase}/host`,
+      hostConsoleUrl: deps.publicBase,
     });
     return snapshot(session);
   }
@@ -250,7 +250,7 @@ export async function handleGuestMessage(deps: ElfDeps, input: GuestInput): Prom
     message,
     expiresAt: card.expiresAt,
     createdAt: mintedAt,
-    hostConsoleUrl: `${deps.publicBase}/host`,
+    hostConsoleUrl: deps.publicBase,
   });
   card.itemTitle = displayNameFor(item.title);
   deps.store.addMessage(session, elfMessage(grok?.reply ?? shareCopy(item, session.guestName), "share", {
@@ -389,7 +389,7 @@ export function createHouseAccessRequest(
     message: HOUSE_ACCESS_TITLE,
     matchCode: request.matchCode,
     createdAt: request.createdAt,
-    hostConsoleUrl: `${deps.publicBase}/host`,
+    hostConsoleUrl: deps.publicBase,
   });
   return request;
 }
