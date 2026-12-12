@@ -21,7 +21,7 @@ function head(title: string): string {
 <meta name="theme-color" content="#09090b">
 <title>${escapeHtml(title)}</title>
 <link rel="icon" href="${icon}">
-<link rel="stylesheet" href="/assets/app.css?v=8">
+<link rel="stylesheet" href="/assets/app.css?v=9">
 </head>`;
 }
 
@@ -58,9 +58,10 @@ export function guestPage(boot: { demo: boolean; vault: string }): string {
         ${flag}
       </div>
     </header>
-    <form class="name-row" autocomplete="off">
-      <label for="guest-name">Your name</label>
-      <input id="guest-name" name="guestName" maxlength="40" placeholder="Optional" enterkeyhint="next">
+    <form class="name-row" id="name-form" autocomplete="off">
+      <label for="guest-name">Your name <span class="req" aria-hidden="true">*</span></label>
+      <input id="guest-name" name="guestName" maxlength="40" required placeholder="Your name (required)" autocomplete="name" enterkeyhint="next" aria-describedby="name-hint">
+      <p class="name-hint" id="name-hint" hidden>Please enter your name first so the host knows who's asking.</p>
     </form>
     <ol class="thread" id="thread" aria-live="polite">
       <li class="bubble elf">
@@ -76,7 +77,7 @@ export function guestPage(boot: { demo: boolean; vault: string }): string {
   </section>
 </main>
 <script type="application/json" id="boot">${bootJson}</script>
-<script src="/assets/guest.js?v=8"></script>
+<script src="/assets/guest.js?v=9"></script>
 </body>
 </html>`;
 }

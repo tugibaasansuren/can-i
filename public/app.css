@@ -135,6 +135,12 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .mode-pill.demo-flag::before { display: none; }
 .name-row { display: flex; flex-direction: column; gap: 6px; margin: 8px 16px 0; }
 .name-row label { color: var(--muted); font-size: 0.78rem; }
+.name-row .req { color: var(--amber); }
+.name-hint { margin: 0; color: #fecdd3; font-size: 0.78rem; line-height: 1.4; }
+#guest-name.missing {
+  border-color: rgba(251, 113, 133, 0.85);
+  box-shadow: 0 0 0 3px rgba(251, 113, 133, 0.16);
+}
 input {
   width: 100%;
   border: 1px solid var(--line-strong);

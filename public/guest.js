@@ -2,6 +2,8 @@ const thread = document.querySelector("#thread");
 const form = document.querySelector("#composer");
 const input = document.querySelector("#message");
 const nameInput = document.querySelector("#guest-name");
+const nameForm = document.querySelector("#name-form");
+const nameHint = document.querySelector("#name-hint");
 const chips = document.querySelector("#chips");
 
 let sessionId = sessionStorage.getItem("cani-session") || "";
@@ -10,9 +12,32 @@ let pollTimer = 0;
 let sending = false;
 
 nameInput.value = sessionStorage.getItem("cani-name") || "";
-nameInput.addEventListener("change", () => {
+nameInput.addEventListener("input", () => {
   sessionStorage.setItem("cani-name", nameInput.value);
+  if (trimmedName()) clearNameHint();
 });
+nameForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (trimmedName()) input.focus();
+  else showNameHint();
+});
+
+function trimmedName() {
+  return nameInput.value.trim();
+}
+
+function showNameHint() {
+  nameInput.classList.add("missing");
+  nameInput.setAttribute("aria-invalid", "true");
+  nameHint.hidden = false;
+  nameInput.focus();
+}
+
+function clearNameHint() {
+  nameInput.classList.remove("missing");
+  nameInput.removeAttribute("aria-invalid");
+  nameHint.hidden = true;
+}
 
 function svg(name) {
   return document.createElementNS("http://www.w3.org/2000/svg", name);
@@ -284,6 +309,11 @@ function listen() {
 
 async function send(message, itemId) {
   const text = message.trim();
+  const guestName = trimmedName();
+  if (!guestName) {
+    showNameHint();
+    return;
+  }
   if (!text || sending) return;
   sending = true;
   form.querySelector("button").disabled = true;
@@ -295,7 +325,7 @@ async function send(message, itemId) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         sessionId: sessionId || undefined,
-        guestName: nameInput.value,
+        guestName,
         message: text,
         itemId: itemId || undefined,
       }),
@@ -307,7 +337,7 @@ async function send(message, itemId) {
     }
     sessionId = data.sessionId;
     sessionStorage.setItem("cani-session", sessionId);
-    sessionStorage.setItem("cani-name", nameInput.value);
+    sessionStorage.setItem("cani-name", guestName);
     render(data.messages);
     listen();
   } finally {
@@ -319,6 +349,10 @@ async function send(message, itemId) {
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
+  if (!trimmedName()) {
+    showNameHint();
+    return;
+  }
   const text = input.value;
   input.value = "";
   void send(text);
@@ -327,6 +361,10 @@ form.addEventListener("submit", (event) => {
 function askFromChip(event) {
   const button = event.target.closest("button[data-item-id], button[data-prompt]");
   if (!button) return;
+  if (!trimmedName()) {
+    showNameHint();
+    return;
+  }
   void send(button.dataset.prompt || button.textContent || "", button.dataset.itemId || "");
 }
 

@@ -281,7 +281,7 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
       if (typeof body.message === "string" && body.message.trim().length > 400) {
         throw new HttpError(400, "That message is too long.");
       }
-      const guestName = cleanNameField(body.guestName);
+      const guestName = requireGuestName(body.guestName);
       const sessionId = cleanSessionId(body.sessionId);
       const itemId = cleanItemId(body.itemId);
       const snapshot = await handleGuestMessage(deps(publicBase(req, config), ip), {
@@ -509,12 +509,16 @@ function cleanText(value: unknown, max: number): string {
   return value.replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
-function cleanNameField(value: unknown): string | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== "string") throw new HttpError(400, "That name is not valid.");
+const NAME_REQUIRED = "Please enter your name first so the host knows who's asking.";
+
+function requireGuestName(value: unknown): string {
+  if (typeof value !== "string") throw new HttpError(400, NAME_REQUIRED);
   const trimmed = value.trim();
+  if (!trimmed) throw new HttpError(400, NAME_REQUIRED);
   if (trimmed.length > 40) throw new HttpError(400, "That name is too long.");
-  return cleanText(value, 40);
+  const cleaned = cleanText(trimmed, 40);
+  if (!cleaned) throw new HttpError(400, NAME_REQUIRED);
+  return cleaned;
 }
 
 function cleanItemId(value: unknown): string | undefined {
