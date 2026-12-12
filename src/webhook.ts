@@ -6,6 +6,7 @@ export type WebhookEvent =
   | {
       event: "access_request.created";
       requestId: string;
+      id?: string;
       guestName: string;
       itemTitle: string;
       itemId: string;
@@ -31,7 +32,7 @@ export type WebhookEvent =
       itemTitle: string;
       itemId: string;
       decidedBy: DecidedBy;
-      expiresAt: string;
+      expiresAt?: string;
       createdAt: string;
     }
   | {

@@ -21,7 +21,7 @@ function head(title: string): string {
 <meta name="theme-color" content="#09090b">
 <title>${escapeHtml(title)}</title>
 <link rel="icon" href="${icon}">
-<link rel="stylesheet" href="/assets/app.css?v=10">
+<link rel="stylesheet" href="/assets/app.css?v=11">
 </head>`;
 }
 
@@ -55,7 +55,7 @@ export function guestPage(boot: {
   const surface = boot.unlocked ? guestChat() : houseGate(boot.invalidCode, boot.locked);
   const script = boot.unlocked
     ? `<script type="application/json" id="boot">${bootJson}</script>\n<script src="/assets/guest.js?v=10"></script>`
-    : `<script src="/assets/gate.js?v=10"></script>`;
+    : `<script src="/assets/gate.js?v=11"></script>`;
   return `${head("Can I")}
 <body class="app">
 <main class="layout">
@@ -87,14 +87,34 @@ function houseGate(invalidCode: boolean, locked: boolean): string {
       ? "That house code doesn't match."
       : "";
   const hidden = message ? "" : " hidden";
-  return `<form class="house-form" id="house-form" autocomplete="off">
+  return `<div class="gate-body">
+    <form class="house-form" id="house-form" autocomplete="off">
       <h2>Enter House Code</h2>
       <p>Scan the QR poster in the home or enter the 4-digit House Code to continue.</p>
       <label class="sr" for="house-code">House Code</label>
       <input id="house-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="16" placeholder="••••" required autofocus>
       <button type="submit">Continue</button>
       <p class="gate-error" id="house-error"${hidden}>${escapeHtml(message)}</p>
-    </form>`;
+    </form>
+    <div class="gate-split">
+      <button type="button" class="text-toggle" id="request-toggle" aria-expanded="false" aria-controls="request-form">Don't have the code? Request access from host</button>
+      <form id="request-form" hidden autocomplete="off">
+        <label for="request-name">Your name <span class="req" aria-hidden="true">*</span></label>
+        <input id="request-name" name="guestName" maxlength="40" required placeholder="Your name (required)" autocomplete="name" enterkeyhint="send" aria-describedby="request-name-hint">
+        <p class="name-hint" id="request-name-hint" hidden>Please enter your name first so the host knows who's asking.</p>
+        <button type="submit" class="ghost" id="request-submit">Request House Access</button>
+      </form>
+      <article class="waiting gate-pending" id="request-card" hidden>
+        <strong id="request-status">Waiting for host approval…</strong>
+        <p class="who" id="request-who"></p>
+        <div class="match-badge">
+          <span>Match code</span>
+          <strong id="request-code"></strong>
+        </div>
+      </article>
+      <p class="gate-error" id="request-denied" hidden>Request denied by host</p>
+    </div>
+  </div>`;
 }
 
 function guestChat(): string {

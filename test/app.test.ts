@@ -240,6 +240,8 @@ test("guest tiers, host decisions, and pages", async (t) => {
     assert.match(homeHtml, /Scan the QR poster in the home or enter the 4-digit House Code to continue\./);
     assert.match(homeHtml, /inputmode="numeric"/);
     assert.match(homeHtml, />Continue</);
+    assert.match(homeHtml, /Don't have the code\? Request access from host/);
+    assert.match(homeHtml, /Request House Access/);
     assert.doesNotMatch(homeHtml, /id="chips"/);
     assert.doesNotMatch(homeHtml, /code=4821/);
     assertSecurityHeaders(home);
@@ -1283,6 +1285,186 @@ test("wrong house code locks out after five failures", async () => {
     assert.equal(correct.status, 429);
     const scanned = await fetch(`${ctx.base}/?code=4821`, { redirect: "manual" });
     assert.equal(scanned.status, 429);
+  } finally {
+    await ctx.close();
+  }
+});
+
+function cookiePair(response: Response, name: string): string {
+  const cookie = response.headers.getSetCookie().find((entry) => entry.startsWith(`${name}=`));
+  assert.ok(cookie);
+  return cookie.split(";")[0] ?? "";
+}
+
+test("house access requests join the approval queue", async () => {
+  const lines: string[] = [];
+  const original = console.log;
+  console.log = (line?: unknown) => {
+    lines.push(String(line));
+  };
+  const ctx = await start(undefined, { GROK_BOT_APPROVAL_SECRET: "approval_test" });
+  try {
+    const blank = await postJson(`${ctx.base}/api/guest/request-access`, { guestName: "   " });
+    assert.equal(blank.status, 400);
+    assert.equal(
+      (await blank.json() as { error: string }).error,
+      "Please enter your name first so the host knows who's asking.",
+    );
+    const missing = await postJson(`${ctx.base}/api/guest/request-access`, {});
+    assert.equal(missing.status, 400);
+
+    const created = await postJson(`${ctx.base}/api/guest/request-access`, { guestName: " Maya " });
+    assert.equal(created.status, 200);
+    const createdBody = await created.json() as {
+      id: string;
+      guestName: string;
+      itemTitle: string;
+      matchCode: string;
+      status: string;
+      houseCode?: string;
+    };
+    assert.equal(createdBody.guestName, "Maya");
+    assert.equal(createdBody.itemTitle, "House Access (Entry Gate)");
+    assert.equal(createdBody.status, "waiting");
+    assert.match(createdBody.matchCode, /^\d{4}$/);
+    assert.equal(createdBody.houseCode, undefined);
+    const claim = cookiePair(created, "cani_claim");
+    assert.match(created.headers.getSetCookie().join(";"), /HttpOnly/);
+    assert.equal(created.headers.getSetCookie().some((entry) => entry.startsWith("cani_guest=")), false);
+    const claimToken = decodeURIComponent(claim.slice("cani_claim=".length));
+    assert.equal(JSON.stringify(createdBody).includes(claimToken), false);
+
+    const webhook = ctx.calls.at(-1);
+    assert.equal(webhook?.body.event, "access_request.created");
+    assert.equal(webhook?.body.id, createdBody.id);
+    assert.equal(webhook?.body.requestId, createdBody.id);
+    assert.equal(webhook?.body.guestName, "Maya");
+    assert.equal(webhook?.body.itemTitle, "House Access (Entry Gate)");
+    assert.equal(webhook?.body.matchCode, createdBody.matchCode);
+    assert.equal(typeof webhook?.body.createdAt, "string");
+    assert.equal(webhook?.body.houseCode, undefined);
+
+    const listed = await fetch(`${ctx.base}/api/requests`, {
+      headers: { authorization: "Bearer approval_test" },
+    });
+    assert.equal(listed.status, 200);
+    const listBody = await listed.json() as {
+      requests: Array<{ id: string; guestName: string; itemTitle: string; matchCode: string; itemId: string }>;
+    };
+    const queued = listBody.requests.find((item) => item.id === createdBody.id);
+    assert.equal(queued?.guestName, "Maya");
+    assert.equal(queued?.itemTitle, "House Access (Entry Gate)");
+    assert.equal(queued?.itemId, "house-access");
+    assert.equal(queued?.matchCode, createdBody.matchCode);
+    assert.equal(JSON.stringify(listBody).includes(claimToken), false);
+
+    const stranger = await fetch(`${ctx.base}/api/guest/request-access/${createdBody.id}`);
+    assert.equal(stranger.status, 401);
+    const waiting = await fetch(`${ctx.base}/api/guest/request-access/${createdBody.id}`, {
+      headers: { cookie: claim },
+    });
+    assert.equal(waiting.status, 200);
+    const waitingBody = await waiting.json() as { status: string; matchCode: string };
+    assert.equal(waitingBody.status, "waiting");
+    assert.equal(waitingBody.matchCode, createdBody.matchCode);
+    assert.equal(waiting.headers.getSetCookie().some((entry) => entry.startsWith("cani_guest=")), false);
+
+    const approved = await postJson(
+      `${ctx.base}/api/requests/${createdBody.id}/decision`,
+      { decision: "approve" },
+      { authorization: "Bearer approval_test" },
+    );
+    assert.equal(approved.status, 200);
+    const approvedBody = await approved.json() as { status: string; expiresAt: string | null; itemTitle: string };
+    assert.equal(approvedBody.status, "approved");
+    assert.equal(approvedBody.itemTitle, "House Access (Entry Gate)");
+    assert.equal(approvedBody.expiresAt, null);
+    const approvedCall = ctx.calls.at(-1);
+    assert.equal(approvedCall?.body.event, "access.approved");
+    assert.equal(approvedCall?.body.itemTitle, "House Access (Entry Gate)");
+    assert.equal(approvedCall?.body.guestName, "Maya");
+    assert.equal(approvedCall?.body.decidedBy, "grok-bot");
+    assert.equal(approvedCall?.body.expiresAt, undefined);
+    assert.equal(
+      ctx.calls.some((call) => call.body.event === "share.minted" || call.body.event === "access.auto_shared"),
+      false,
+    );
+
+    const claimed = await fetch(`${ctx.base}/api/guest/request-access/${createdBody.id}`, {
+      headers: { cookie: claim },
+    });
+    assert.equal(claimed.status, 200);
+    const guest = cookiePair(claimed, "cani_guest");
+    assert.match(claimed.headers.getSetCookie().join(";"), /HttpOnly/);
+    assert.doesNotMatch(guest, /4821/);
+    const replay = await fetch(`${ctx.base}/api/guest/request-access/${createdBody.id}`, {
+      headers: { cookie: claim },
+    });
+    assert.equal(replay.status, 200);
+    assert.equal((await replay.json() as { status: string; claimed: boolean }).claimed, true);
+    assert.equal(replay.headers.getSetCookie().some((entry) => entry.startsWith("cani_guest=")), false);
+
+    const catalog = await fetch(`${ctx.base}/api/catalog`, { headers: { cookie: guest } });
+    assert.equal(catalog.status, 200);
+    const garage = await postJson(
+      `${ctx.base}/api/chat`,
+      { guestName: "Maya", message: "Garage PIN" },
+      { cookie: guest },
+    );
+    assert.equal(garage.status, 200);
+    const garageBody = await garage.json() as GuestSnapshot;
+    const garageReply = elfReplies(garageBody).at(-1);
+    assert.equal(garageReply?.kind, "pending");
+    assert.equal(garageReply?.pending?.itemTitle, "Garage PIN");
+    assert.match(garageReply?.pending?.matchCode ?? "", /^\d{4}$/);
+    assert.notEqual(garageReply?.pending?.matchCode, createdBody.matchCode);
+    assert.equal(garageReply?.share, undefined);
+
+    const wifi = await postJson(
+      `${ctx.base}/api/chat`,
+      { guestName: "Maya", message: "Wi-Fi password" },
+      { cookie: guest },
+    );
+    const wifiReply = elfReplies(await wifi.json() as GuestSnapshot).at(-1);
+    assert.equal(wifiReply?.kind, "share");
+
+    const deniedRequest = await postJson(`${ctx.base}/api/guest/request-access`, { guestName: "Noah" });
+    const deniedCreated = await deniedRequest.json() as { id: string };
+    const deniedClaim = cookiePair(deniedRequest, "cani_claim");
+    const host = await login(ctx.base);
+    const denied = await postJson(
+      `${ctx.base}/api/requests/${deniedCreated.id}/decision`,
+      { decision: "deny" },
+      { cookie: host },
+    );
+    assert.equal(denied.status, 200);
+    assert.equal((await denied.json() as { status: string }).status, "denied");
+    const deniedPoll = await fetch(`${ctx.base}/api/guest/request-access/${deniedCreated.id}`, {
+      headers: { cookie: deniedClaim },
+    });
+    assert.equal(deniedPoll.status, 200);
+    assert.equal((await deniedPoll.json() as { status: string }).status, "denied");
+    assert.equal(deniedPoll.headers.getSetCookie().some((entry) => entry.startsWith("cani_guest=")), false);
+
+    const logged = lines.join("\n");
+    assert.equal(logged.includes(claimToken), false);
+    assert.doesNotMatch(logged, /"houseCode"|"claimHash"/);
+  } finally {
+    console.log = original;
+    await ctx.close();
+  }
+});
+
+test("house access requests are rate limited", async () => {
+  const ctx = await start();
+  try {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const response = await postJson(`${ctx.base}/api/guest/request-access`, { guestName: `Guest ${attempt}` });
+      assert.equal(response.status, 200);
+    }
+    const limited = await postJson(`${ctx.base}/api/guest/request-access`, { guestName: "Extra" });
+    assert.equal(limited.status, 429);
+    assert.ok(Number(limited.headers.get("retry-after")) >= 1);
   } finally {
     await ctx.close();
   }

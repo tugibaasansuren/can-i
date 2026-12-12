@@ -76,6 +76,9 @@ export interface ApprovalRequest {
   createdAt: string;
   status: "waiting" | "approved" | "denied";
   matchCode: string;
+  kind?: "house-access";
+  claimHash?: string;
+  claimed?: boolean;
 }
 
 export interface RequestSummary {

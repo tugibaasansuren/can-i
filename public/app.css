@@ -137,12 +137,21 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .name-row label { color: var(--muted); font-size: 0.78rem; }
 .name-row .req { color: var(--amber); }
 .name-hint { margin: 0; color: #fecdd3; font-size: 0.78rem; line-height: 1.4; }
+.gate-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 16px 16px;
+  padding-top: 8px;
+  min-height: 0;
+  overflow: auto;
+  flex: 1;
+}
 .house-form {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  margin: auto 16px 24px;
-  padding-top: 18px;
+  margin: 0;
 }
 .house-form h2 { margin: 0; font-size: 1.45rem; letter-spacing: -0.03em; }
 .house-form p { margin: 0; color: var(--muted); line-height: 1.45; }
@@ -153,7 +162,29 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   letter-spacing: 0.28em;
   font-variant-numeric: tabular-nums;
 }
-.house-form button { margin-top: 4px; }
+.house-form > button { margin-top: 4px; }
+.gate-split {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.text-toggle {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: var(--muted);
+  font-weight: 600;
+  text-align: left;
+}
+.text-toggle:hover { color: var(--text); }
+#request-form { display: flex; flex-direction: column; gap: 8px; }
+#request-form[hidden] { display: none !important; }
+#request-submit { align-self: flex-start; }
+.gate-pending { padding: 12px 14px; border-radius: 16px; }
+.gate-pending .who { margin: 4px 0 0; color: #fde68a; }
 #guest-name.missing {
   border-color: rgba(251, 113, 133, 0.85);
   box-shadow: 0 0 0 3px rgba(251, 113, 133, 0.16);
@@ -260,7 +291,7 @@ input:focus { outline: 2px solid rgba(47, 129, 255, 0.7); outline-offset: 1px; }
 .badge.demo { background: rgba(47, 129, 255, 0.18); color: #bfdbfe; }
 .expiry, .when { margin: 6px 0 0; color: var(--faint); font-size: 0.75rem; }
 .share-actions { margin-top: 12px; position: relative; z-index: 1; }
-.share-card a, .actions button, .composer button, .gate button, .house-form button, .approve, #print, #copy, #copy-qr, #theme {
+.share-card a, .actions button, .composer button, .gate button, .house-form > button, .approve, #print, #copy, #copy-qr, #theme {
   display: inline-flex;
   justify-content: center;
   align-items: center;
@@ -272,7 +303,7 @@ input:focus { outline: 2px solid rgba(47, 129, 255, 0.7); outline-offset: 1px; }
   padding: 10px 14px;
   font-weight: 600;
 }
-.share-card a:hover, .composer button:hover, .gate button:hover, .house-form button:hover, .approve:hover, #copy-qr:hover { background: var(--blue-deep); color: white; }
+.share-card a:hover, .composer button:hover, .gate button:hover, .house-form > button:hover, .approve:hover, #copy-qr:hover { background: var(--blue-deep); color: white; }
 .copy-link, .ghost, .filters button {
   background: transparent;
   color: var(--text);

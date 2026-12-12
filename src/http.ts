@@ -5,6 +5,7 @@ import type { Config } from "./config.ts";
 
 export const HOST_COOKIE = "cani_host";
 export const GUEST_COOKIE = "cani_guest";
+export const CLAIM_COOKIE = "cani_claim";
 
 const SECURITY_HEADERS: Record<string, string> = {
   "content-security-policy":
@@ -185,6 +186,17 @@ export function guestSessionCookie(token: string, secure: boolean): string {
     "SameSite=Strict",
     "Path=/",
     "Max-Age=43200",
+    secure ? "Secure" : "",
+  ].filter(Boolean).join("; ");
+}
+
+export function claimCookie(token: string, secure: boolean): string {
+  return [
+    `${CLAIM_COOKIE}=${encodeURIComponent(token)}`,
+    "HttpOnly",
+    "SameSite=Strict",
+    "Path=/",
+    "Max-Age=3600",
     secure ? "Secure" : "",
   ].filter(Boolean).join("; ");
 }

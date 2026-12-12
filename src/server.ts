@@ -1,4 +1,4 @@
-import { randomInt } from "node:crypto";
+import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createRequire } from "node:module";
@@ -7,8 +7,10 @@ import { fileURLToPath } from "node:url";
 
 import { loadConfig, type Config } from "./config.ts";
 import { DemoVault, createUnavailableVault } from "./demo-vault.ts";
-import { decideRequest, handleGuestMessage, type ElfDeps } from "./elf.ts";
+import { createHouseAccessRequest, decideRequest, handleGuestMessage, type ElfDeps } from "./elf.ts";
 import {
+  CLAIM_COOKIE,
+  claimCookie,
   clearHostCookie,
   clientIp,
   cookieSecure,
@@ -75,6 +77,7 @@ export interface AppLimits {
   mint: WindowLimit;
   host: WindowLimit;
   login: WindowLimit;
+  guestAccess: WindowLimit;
 }
 
 const DEFAULT_LIMITS: AppLimits = {
@@ -82,6 +85,7 @@ const DEFAULT_LIMITS: AppLimits = {
   mint: { limit: 8, windowMs: 10 * 60_000 },
   host: { limit: 90, windowMs: 60_000 },
   login: { limit: 5, windowMs: 15 * 60_000 },
+  guestAccess: { limit: 5, windowMs: 15 * 60_000 },
 };
 
 export interface AppOptions {
@@ -108,6 +112,7 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
   const hostLimiter = new SlidingWindow(limits.host);
   const loginFailures = new SlidingWindow(limits.login);
   const guestCodeFailures = new SlidingWindow(limits.login);
+  const guestAccessLimiter = new SlidingWindow(limits.guestAccess);
   const revokedSessions = new Set<string>();
   let houseCode = config.houseCode;
   const demoVault = vault instanceof DemoVault ? vault : null;
@@ -371,6 +376,17 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
       return;
     }
 
+    if (method === "POST" && path === "/api/guest/request-access") {
+      await requestHouseAccess(req, res);
+      return;
+    }
+
+    const houseAccessPoll = path.match(/^\/api\/guest\/request-access\/([^/]+)$/);
+    if (houseAccessPoll && method === "GET") {
+      pollHouseAccess(req, res, decodeURIComponent(houseAccessPoll[1] ?? ""));
+      return;
+    }
+
     if (method === "POST" && (path === "/api/host/login" || path === "/api/host/unlock")) {
       await loginHost(req, res);
       return;
@@ -572,6 +588,56 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
       matchCode: request.matchCode,
       createdAt: request.createdAt,
     };
+  }
+
+  function claimMatches(presented: string, expectedHash: string | undefined): boolean {
+    if (!presented || !expectedHash) return false;
+    const actual = createHash("sha256").update(presented).digest();
+    const expected = Buffer.from(expectedHash, "hex");
+    if (actual.length !== expected.length) return false;
+    return timingSafeEqual(actual, expected);
+  }
+
+  async function requestHouseAccess(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readJson(req);
+    const guestName = requireGuestName(isRecord(body) ? body.guestName : undefined);
+    const ip = clientIp(req);
+    const pace = guestAccessLimiter.attempt(ip);
+    if (!pace.ok) throw tooMany(pace.retryAfter);
+    const claimToken = randomBytes(32).toString("base64url");
+    const claimHash = createHash("sha256").update(claimToken).digest("hex");
+    const request = createHouseAccessRequest(deps(publicBase(req, config), ip), guestName, claimHash);
+    res.setHeader("set-cookie", claimCookie(claimToken, cookieSecure(req, config)));
+    sendJson(res, 200, {
+      ok: true,
+      id: request.id,
+      guestName: request.guestName,
+      itemTitle: request.itemTitle,
+      matchCode: request.matchCode,
+      status: request.status,
+    });
+  }
+
+  function pollHouseAccess(req: IncomingMessage, res: ServerResponse, requestId: string): void {
+    const request = store.getRequest(requestId);
+    const presented = readCookie(req, CLAIM_COOKIE) ?? "";
+    if (!request || request.kind !== "house-access" || !claimMatches(presented, request.claimHash)) {
+      throw new HttpError(401, "That request isn't available.");
+    }
+    const body = {
+      ok: true,
+      id: request.id,
+      status: request.status,
+      guestName: request.guestName,
+      itemTitle: request.itemTitle,
+      matchCode: request.matchCode,
+      claimed: request.claimed === true,
+    };
+    if (request.status === "approved" && !request.claimed) {
+      request.claimed = true;
+      res.setHeader("set-cookie", guestSessionCookie(mintGuestCookie(houseCode), cookieSecure(req, config)));
+    }
+    sendJson(res, 200, body);
   }
 
   async function loginGuest(req: IncomingMessage, res: ServerResponse): Promise<void> {

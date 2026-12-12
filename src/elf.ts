@@ -19,6 +19,7 @@ import { logEvent } from "./log.ts";
 import { catalogEntries, classifyLocal, displayNameFor, shareWindowFor } from "./policy.ts";
 import type { Store } from "./store.ts";
 import type {
+  ApprovalRequest,
   ChatMessage,
   DecidedBy,
   GuestSnapshot,
@@ -259,6 +260,74 @@ export async function handleGuestMessage(deps: ElfDeps, input: GuestInput): Prom
   return snapshot(session);
 }
 
+function decideHouseAccess(
+  deps: ElfDeps,
+  request: ApprovalRequest,
+  action: "approve" | "deny",
+  decidedBy: DecidedBy,
+): DecisionOutcome {
+  const decidedAt = new Date().toISOString();
+  const guestName = request.guestName || "Guest";
+  if (action === "deny") {
+    request.status = "denied";
+    deps.store.record("denied", `Declined house access for ${guestName}`, {
+      event: "access.denied",
+      itemTitle: request.itemTitle,
+      guestName,
+      requestId: request.id,
+      decidedBy,
+      matchCode: request.matchCode,
+      createdAt: decidedAt,
+    });
+    logEvent("request_denied", { item: request.itemTitle, requestId: request.id });
+    emitWebhook(deps, {
+      event: "access.denied",
+      requestId: request.id,
+      guestName,
+      itemTitle: request.itemTitle,
+      itemId: request.itemId,
+      decidedBy,
+      createdAt: decidedAt,
+    });
+    return {
+      ok: true,
+      id: request.id,
+      status: "denied",
+      guestName,
+      itemTitle: request.itemTitle,
+      expiresAt: null,
+    };
+  }
+  request.status = "approved";
+  deps.store.record("approved", `Approved house access for ${guestName}`, {
+    event: "access.approved",
+    itemTitle: request.itemTitle,
+    guestName,
+    requestId: request.id,
+    decidedBy,
+    matchCode: request.matchCode,
+    createdAt: decidedAt,
+  });
+  logEvent("request_approved", { item: request.itemTitle, requestId: request.id });
+  emitWebhook(deps, {
+    event: "access.approved",
+    requestId: request.id,
+    guestName,
+    itemTitle: request.itemTitle,
+    itemId: request.itemId,
+    decidedBy,
+    createdAt: decidedAt,
+  });
+  return {
+    ok: true,
+    id: request.id,
+    status: "approved",
+    guestName,
+    itemTitle: request.itemTitle,
+    expiresAt: null,
+  };
+}
+
 async function mintCard(
   deps: ElfDeps,
   item: PublicItem,
@@ -281,6 +350,50 @@ async function mintCard(
   }
 }
 
+export const HOUSE_ACCESS_ID = "house-access";
+export const HOUSE_ACCESS_TITLE = "House Access (Entry Gate)";
+
+export function createHouseAccessRequest(
+  deps: ElfDeps,
+  guestName: string,
+  claimHash: string,
+): ApprovalRequest {
+  const createdAt = new Date().toISOString();
+  const request = deps.store.createRequest({
+    sessionId: "",
+    messageId: "",
+    guestName,
+    itemId: HOUSE_ACCESS_ID,
+    itemTitle: HOUSE_ACCESS_TITLE,
+    guestMessage: HOUSE_ACCESS_TITLE,
+    createdAt,
+    kind: "house-access",
+    claimHash,
+  });
+  deps.store.record("approval_requested", `${request.guestName} asked for ${HOUSE_ACCESS_TITLE}`, {
+    event: "access_request.created",
+    itemTitle: HOUSE_ACCESS_TITLE,
+    guestName: request.guestName,
+    requestId: request.id,
+    matchCode: request.matchCode,
+    createdAt: request.createdAt,
+  });
+  logEvent("approval_requested", { item: HOUSE_ACCESS_TITLE, requestId: request.id });
+  emitWebhook(deps, {
+    event: "access_request.created",
+    requestId: request.id,
+    id: request.id,
+    guestName: request.guestName,
+    itemTitle: HOUSE_ACCESS_TITLE,
+    itemId: HOUSE_ACCESS_ID,
+    message: HOUSE_ACCESS_TITLE,
+    matchCode: request.matchCode,
+    createdAt: request.createdAt,
+    hostConsoleUrl: `${deps.publicBase}/host`,
+  });
+  return request;
+}
+
 export interface DecisionOutcome {
   ok: true;
   id: string;
@@ -300,6 +413,9 @@ export async function decideRequest(
   if (!request) return { ok: false, status: 404, error: "That request is no longer in the queue." };
   if (request.status !== "waiting") {
     return { ok: false, status: 409, error: "The host already decided this one." };
+  }
+  if (request.kind === "house-access" || request.itemId === HOUSE_ACCESS_ID) {
+    return decideHouseAccess(deps, request, action, decidedBy);
   }
   const session = deps.store.getSession(request.sessionId);
   if (!session) return { ok: false, status: 404, error: "That guest session is gone." };

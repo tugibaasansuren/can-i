@@ -14,6 +14,9 @@ const BLOCKED_KEYS = new Set([
   "house_code",
   "guestcookie",
   "cani_guest",
+  "claim",
+  "claimhash",
+  "claimtoken",
 ]);
 
 export function logEvent(
