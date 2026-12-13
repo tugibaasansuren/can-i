@@ -1,7 +1,6 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -39,30 +38,16 @@ import {
   demoSharePage,
   guestPage,
   notFoundPage,
-  qrPage,
 } from "./pages.ts";
 import { catalogEntries } from "./policy.ts";
 import { Store } from "./store.ts";
 import type { ServiceStatus, VaultProvider } from "./types.ts";
-
-const require = createRequire(import.meta.url);
-const qrcode = require("qrcode") as {
-  toString: (
-    text: string,
-    options?: {
-      type?: "svg";
-      margin?: number;
-      color?: { dark?: string; light?: string };
-    },
-  ) => Promise<string>;
-};
 
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), "../public");
 
 const assets: Record<string, { body: string; type: string }> = {
   "/assets/app.css": { body: readFileSync(join(publicDir, "app.css"), "utf8"), type: "text/css; charset=utf-8" },
   "/assets/guest.js": { body: readFileSync(join(publicDir, "guest.js"), "utf8"), type: "text/javascript; charset=utf-8" },
-  "/assets/qr.js": { body: readFileSync(join(publicDir, "qr.js"), "utf8"), type: "text/javascript; charset=utf-8" },
   "/assets/gate.js": { body: readFileSync(join(publicDir, "gate.js"), "utf8"), type: "text/javascript; charset=utf-8" },
 };
 
@@ -202,13 +187,6 @@ export async function createApp(options: AppOptions = {}): Promise<ElfApp> {
         invalidCode: url.searchParams.get("invalid_code") === "1",
         locked: url.searchParams.get("locked") === "1",
       }));
-      return;
-    }
-
-    if (method === "GET" && path === "/qr") {
-      const guestUrl = houseEntryUrl(req);
-      const svg = await qrSvg(guestUrl);
-      sendHtml(res, 200, qrPage(guestUrl, svg, houseCode));
       return;
     }
 
@@ -604,15 +582,4 @@ function vaultStatus(config: Config, vault: VaultProvider): ServiceStatus {
   if (!vault.available) return { state: "error", detail: "Guest vault is not open" };
   if (vault.mode === "demo") return { state: "demo", detail: "Sample guest items" };
   return { state: "live", detail: config.vaultName };
-}
-
-async function qrSvg(guestUrl: string): Promise<string> {
-  const svg = await qrcode.toString(guestUrl, {
-    type: "svg",
-    margin: 1,
-    color: { dark: "#0a0a0b", light: "#ffffff" },
-  });
-  const start = svg.indexOf("<svg");
-  const body = start >= 0 ? svg.slice(start) : svg;
-  return body.replace(/\sstyle="[^"]*"/g, "");
 }

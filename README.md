@@ -26,8 +26,9 @@ House-manual notes (auto-share secure notes) may appear in the chat. Passwords d
 ## Pages
 
 - `/` — House Code gate, then the guest chat. Quick actions come from `GET /api/catalog`, which lists shareable vault items as `{ id, title, displayName, tier }` and never includes secrets. Typed requests such as “Hulu access” or “disney+ login” match those titles. “What’s available” returns the same list as tappable replies.
-- `/qr` — printable poster. The QR opens `/?code=` for the active House Code, and the poster prints that code. Host approvals, audit logs, and House Code management are handled via 1Password Manager.
 - `GET /health` — `{ "ok": true }`
+
+Host approvals, audit logs, and House Code management are handled via 1Password Manager. The House Code is not published on a public page.
 
 ## Demo mode
 
@@ -48,7 +49,7 @@ npm test
 npm start
 ```
 
-Open `http://localhost:3000` and `http://localhost:3000/qr`.
+Open `http://localhost:3000`.
 
 `npm run dev` restarts on file changes. `npm run typecheck` runs `tsc --noEmit`.
 
@@ -97,7 +98,7 @@ See `.env.example`.
 | Variable | Purpose |
 | --- | --- |
 | `PORT` | HTTP port. Railway sets this. |
-| `PUBLIC_URL` | Origin encoded in the QR poster |
+| `PUBLIC_URL` | Public origin for secure cookies and the authenticated House Code link |
 | `HOUSE_CODE` | Initial guest House Code. Defaults to `4821`. 1Password Manager can rotate it live |
 | `OP_SERVICE_ACCOUNT_TOKEN` | Turns on the real SDK. Blank means demo mode |
 | `OP_VAULT_NAME` | Name of your dedicated guest 1Password vault |
@@ -115,8 +116,8 @@ The repo includes a `Dockerfile` and `railway.toml`. The container listens on `P
 1. Create a Railway project from this repo. Railway detects the Dockerfile.
 2. Set the variables above. Set `GROK_BOT_APPROVAL_SECRET` and, when you are ready, `OP_SERVICE_ACCOUNT_TOKEN`.
 3. Generate a public domain.
-4. Set `PUBLIC_URL` to that `https://` origin so the poster QR points at the deployed chat, then redeploy.
-5. Open `/health`, then print `/qr`.
+4. Set `PUBLIC_URL` to that `https://` origin, then redeploy.
+5. Open `/health`.
 
 From the Railway CLI, in this directory:
 
@@ -130,7 +131,7 @@ Sessions, the approval queue, and demo share tokens are in memory on one instanc
 
 Host approvals, audit logs, and House Code management run through 1Password Manager. Those routes require `Authorization: Bearer <GROK_BOT_APPROVAL_SECRET>`. The secret is compared with SHA-256 digests and `crypto.timingSafeEqual`. A missing or wrong token returns `401`. If the secret is unset, the routes return `503`.
 
-Guests unlock with the House Code before the catalog, chat, or request status will answer. A guest who does not have the code can request house access from the gate. That request joins the same approval queue as a vault approval, with its own 4-digit match code and the same `access_request.created` webhook. Approving it signs the guest in and locks their name to the one 1Password Manager approved. It does not mint a 1Password share. Vault items tagged `host-approval` still wait for their own match code after the guest is inside. `POST /api/guest/request-access` allows 5 requests from one IP every 15 minutes. `HOUSE_CODE` sets the code at startup (`4821` when it is blank). 1Password Manager can rotate it to a new code from `1000` to `9999` without a restart. `POST /api/guest/auth` with `{ "code" }` and `GET /?code=` both compare the guess with SHA-256 and `crypto.timingSafeEqual`. Five misses from one IP in 15 minutes return `429`. A match sets an HMAC-SHA256 `cani_guest` cookie (`HttpOnly`, `SameSite=Strict`, `Path=/`, `Secure` on HTTPS). The signature is bound to the active House Code, so rotating it signs every guest out. A scan of `/qr` hits `/?code=` and is redirected to `/` with the cookie set, so the code does not stay in the address bar. The House Code and guest cookies are not written to logs. `GET /api/catalog`, `POST /api/chat`, and `GET /api/requests/:id` (including `/status`) return `401` with `{ "error": "House code required", "codeRequired": true }` until a valid `cani_guest` cookie is present. When that cookie was issued for an approved house-access request, it carries the locked name. `POST /api/chat` returns `403` if the body supplies a different name, and the audit log and later item requests use the approved name.
+Guests unlock with the House Code before the catalog, chat, or request status will answer. A guest who does not have the code can request house access from the gate. That request joins the same approval queue as a vault approval, with its own 4-digit match code and the same `access_request.created` webhook. Approving it signs the guest in and locks their name to the one 1Password Manager approved. It does not mint a 1Password share. Vault items tagged `host-approval` still wait for their own match code after the guest is inside. `POST /api/guest/request-access` allows 5 requests from one IP every 15 minutes. `HOUSE_CODE` sets the code at startup (`4821` when it is blank). 1Password Manager can rotate it to a new code from `1000` to `9999` without a restart, and can read the current code from `GET /api/host/house-code`. `POST /api/guest/auth` with `{ "code" }` and `GET /?code=` both compare the guess with SHA-256 and `crypto.timingSafeEqual`. Five misses from one IP in 15 minutes return `429`. A match sets an HMAC-SHA256 `cani_guest` cookie (`HttpOnly`, `SameSite=Strict`, `Path=/`, `Secure` on HTTPS) and `GET /?code=` redirects to `/`, so the code does not stay in the address bar. The signature is bound to the active House Code, so rotating it signs every guest out. The House Code and guest cookies are not written to logs, and `GET /qr` returns 404. `GET /api/catalog`, `POST /api/chat`, and `GET /api/requests/:id` (including `/status`) return `401` with `{ "error": "House code required", "codeRequired": true }` until a valid `cani_guest` cookie is present. When that cookie was issued for an approved house-access request, it carries the locked name. `POST /api/chat` returns `403` if the body supplies a different name, and the audit log and later item requests use the approved name.
 
 Guest chat, share minting, and host routes have in-memory per-IP sliding windows. Every response sends `Content-Security-Policy` (no unsafe inline scripts), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Strict-Transport-Security`, and `Permissions-Policy`. Share URLs, passwords, and the service-account token are not written to logs or `localStorage`.
 
@@ -140,4 +141,4 @@ Guest chat, share minting, and host routes have in-memory per-IP sliding windows
 npm test
 ```
 
-The suite covers auto-share, host approve, host deny, private-vault and prompt-injection blocks, Grok Bot webhooks, the audit API, bearer-token host management, the House Code gate, a locked name after house-access approval, brute-force lockout, rate limits, security headers, XSS-safe rendering, `/health`, `/`, and `/qr`.
+The suite covers auto-share, host approve, host deny, private-vault and prompt-injection blocks, Grok Bot webhooks, the audit API, bearer-token host management, the House Code gate, a locked name after house-access approval, brute-force lockout, rate limits, security headers, XSS-safe rendering, `/health`, and `/`. `GET /qr` is covered as a 404.

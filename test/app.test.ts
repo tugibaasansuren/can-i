@@ -225,7 +225,8 @@ test("guest tiers, host decisions, and pages", async (t) => {
     assert.match(homeHtml, /Temporary guest access, powered by 1Password/);
     assert.match(homeHtml, />Demo</);
     assert.match(homeHtml, /Enter House Code/);
-    assert.match(homeHtml, /Scan the QR poster in the home or enter the 4-digit House Code to continue\./);
+    assert.match(homeHtml, /Enter the 4-digit House Code to continue\./);
+    assert.doesNotMatch(homeHtml, /\/qr|QR poster/);
     assert.match(homeHtml, /inputmode="numeric"/);
     assert.match(homeHtml, />Continue</);
     assert.match(homeHtml, /Don't have the code\? Request access from host/);
@@ -252,19 +253,12 @@ test("guest tiers, host decisions, and pages", async (t) => {
 
     const qr = await fetch(`${ctx.base}/qr`);
     const qrHtml = await qr.text();
-    assert.equal(qr.status, 200);
-    assert.match(qrHtml, /Can I…\?/);
-    assert.match(qrHtml, /<svg/);
-    assert.match(qrHtml, /no app or 1Password account needed/);
-    assert.match(qrHtml, /Ask for access/);
-    assert.match(qrHtml, /Open your one-time 1Password link/);
-    assert.match(qrHtml, /Print-Light/);
-    assert.match(qrHtml, /House Code: <strong>4821<\/strong>/);
-    assert.match(qrHtml, /\/\?code=4821/);
-    assert.doesNotMatch(qrHtml, /House Elf|North Pole/);
-    assert.match(qrHtml, new RegExp(ctx.base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-    assert.match(qrHtml, /1Password Manager/);
-    assert.doesNotMatch(qrHtml, /\/host|Host PIN/);
+    assert.equal(qr.status, 404);
+    assert.doesNotMatch(qrHtml, /4821/);
+    assert.doesNotMatch(qrHtml, /\?code=/);
+    assert.doesNotMatch(qrHtml, /House Code/);
+    const qrAsset = await fetch(`${ctx.base}/assets/qr.js`);
+    assert.equal(qrAsset.status, 404);
 
     const host = await fetch(`${ctx.base}/host`);
     assert.equal(host.status, 404);
@@ -482,7 +476,7 @@ test("guest tiers, host decisions, and pages", async (t) => {
   });
 
   await t.test("client scripts do not use innerHTML or localStorage", async () => {
-    for (const asset of ["guest.js", "qr.js", "gate.js"]) {
+    for (const asset of ["guest.js", "gate.js"]) {
       const response = await fetch(`${ctx.base}/assets/${asset}`);
       const source = await response.text();
       assert.doesNotMatch(source, /innerHTML/);
@@ -1229,8 +1223,9 @@ test("house code gates catalog, chat, and request reads", async () => {
     assert.equal(renewed.status, 200);
     const poster = await fetch(`${ctx.base}/qr`);
     const posterHtml = await poster.text();
-    assert.match(posterHtml, new RegExp(`House Code: <strong>${rotatedBody.houseCode}</strong>`));
-    assert.match(posterHtml, new RegExp(`code=${rotatedBody.houseCode}`));
+    assert.equal(poster.status, 404);
+    assert.doesNotMatch(posterHtml, new RegExp(rotatedBody.houseCode));
+    assert.doesNotMatch(posterHtml, /\?code=/);
     const logged = lines.join("\n");
     assert.doesNotMatch(logged, /cani_guest=/);
     assert.doesNotMatch(logged, /"houseCode"/);

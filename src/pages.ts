@@ -69,7 +69,6 @@ export function guestPage(boot: {
       <li><span class="dot wait"></span><p><strong>Needs approval</strong> Garage, smart lock, and DoorDash wait for the host.</p></li>
       <li><span class="dot block"></span><p><strong>Out of scope</strong> Banks, brokerage, SSH, and private vaults are not connected.</p></li>
     </ul>
-    <p class="story-links"><a href="/qr">QR poster</a></p>
   </section>
   <section class="phone" aria-label="${boot.unlocked ? "Guest chat" : "House code"}">
     ${phoneMast(boot.demo)}
@@ -91,7 +90,7 @@ function houseGate(invalidCode: boolean, locked: boolean): string {
   return `<div class="gate-body">
     <form class="house-form" id="house-form" autocomplete="off">
       <h2>Enter House Code</h2>
-      <p>Scan the QR poster in the home or enter the 4-digit House Code to continue.</p>
+      <p>Enter the 4-digit House Code to continue.</p>
       <label class="sr" for="house-code">House Code</label>
       <input id="house-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="16" placeholder="••••" required autofocus>
       <button type="submit">Continue</button>
@@ -140,38 +139,6 @@ function guestChat(lockedName?: string): string {
       <input id="message" name="message" maxlength="400" placeholder="Can I get the Wi-Fi?" autocomplete="off" enterkeyhint="send">
       <button type="submit">Ask</button>
     </form>`;
-}
-
-export function qrPage(guestUrl: string, svg: string, houseCode: string): string {
-  const safeUrl = escapeHtml(guestUrl);
-  const safeCode = escapeHtml(houseCode);
-  return `${head("Can I…?")}
-<body class="poster-body">
-<main class="poster-wrap">
-  <article class="poster">
-    <p class="kicker">Can I</p>
-    <h1>Can I…?</h1>
-    <p class="poster-lead">Need the Wi-Fi, streaming login, or door code? Scan to ask — no app or 1Password account needed.</p>
-    <ol class="steps">
-      <li><span>1</span>Scan</li>
-      <li><span>2</span>Ask for access</li>
-      <li><span>3</span>Open your one-time 1Password link</li>
-    </ol>
-    <div class="qr-well"><div class="qr" role="img" aria-label="QR code for Can I">${svg}</div></div>
-    <p class="house-code-badge">House Code: <strong>${safeCode}</strong></p>
-    <p class="guest-url" id="guest-url">${safeUrl}</p>
-    <p class="poster-foot">One-time links from the guest vault. Private vaults are not connected. Host approvals, audit logs, and House Code management are handled via 1Password Manager.</p>
-  </article>
-  <div class="actions">
-    <button type="button" id="print">Print</button>
-    <button type="button" id="copy" data-url="${safeUrl}">Copy link</button>
-    <button type="button" id="theme">Print-Light</button>
-    <a class="text-link" href="/">Open the chat</a>
-  </div>
-</main>
-<script src="/assets/qr.js?v=7"></script>
-</body>
-</html>`;
 }
 
 export function demoSharePage(view: DemoShareView): string {
